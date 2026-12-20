@@ -137,7 +137,7 @@ struct Panel {
         window=h;dpi=GetDpiForWindow(h);
         title=control(L"STATIC",L"织光   LumaWeave Live",0,28,22,385,44);
 
-        control(L"STATIC",L"0.1   /   SDR",0,415,32,112,26,SS_RIGHT);
+        control(L"STATIC",L"0.2   /   SDR",0,415,32,112,26,SS_RIGHT);
         control(L"STATIC",L"游戏窗口",0,28,82,160,25);
         list=control(L"COMBOBOX",L"",1,28,111,400,290,CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_VSCROLL|WS_TABSTOP);
 
@@ -188,7 +188,7 @@ struct Panel {
         next=Clock::now();
         schedule();
     }
-    void update(){
+    void update(bool timerWake){
         HWND h=selected.handle;
         if(!h)return;
         DWORD pid=0;GetWindowThreadProcessId(h,&pid);
@@ -230,9 +230,11 @@ struct Panel {
             SetWindowText(status,L"正在等待第一帧");
         }
         int old=live->frames;
-        if(!live->tick()){deferResize();return;}
+        // In event mode a timer checks focus and window state, not the frame pool.
+        bool watchdog=timerWake && uncapped && live->arrival && live->frames && now-last<100;
+        if(!watchdog && !live->tick()){deferResize();return;}
         trackOutput(old!=live->frames,GetTickCount64());
-        if(live->frames && filter!=Filter::Preview)live->updateMarker();
+        if(!watchdog && live->frames && filter!=Filter::Preview)live->updateMarker();
         if(monitoring && live->frames)live->showStats(GetTickCount64());
         if(!old && live->frames){
             previous.reset();
@@ -273,7 +275,7 @@ inline LRESULT CALLBACK panelProc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         if(!p->moving)p->fit();
         break;
     case WM_APP+1:
-        try{p->update();}
+        try{p->update(wp!=0);}
         catch(HRESULT hr){
             wchar_t text[120];swprintf(text,120,L"捕获失败   ·   0x%08lX",hr);
             p->stop(text);SetWindowText(p->details,L"切换至无边框全屏后重试。受保护的游戏可能不允许捕获。");
@@ -359,7 +361,7 @@ int run(bool test){
     RECT r{0,0,p.px(556),p.px(452)};
     DWORD style=WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX;
     AdjustWindowRectExForDpi(&r,style,FALSE,0,p.dpi);
-    HWND h=CreateWindow(wc.lpszClassName,L"织光 Live 0.1",style,CW_USEDEFAULT,CW_USEDEFAULT,
+    HWND h=CreateWindow(wc.lpszClassName,L"织光 Live 0.2",style,CW_USEDEFAULT,CW_USEDEFAULT,
         r.right-r.left,r.bottom-r.top,nullptr,nullptr,wc.hInstance,&p);
     if(!h)return 1;
     p.fit();
@@ -442,7 +444,7 @@ int run(bool test){
                     p.live->waitingSlot=false;
                 }
                 if(p.live)p.live->empty=false;
-                SendMessage(h,WM_APP+1,0,0);
+                SendMessage(h,WM_APP+1,result==WAIT_OBJECT_0,0);
                 if(p.selected.handle){
                     if(result==WAIT_OBJECT_0)p.schedule();
                     else if(!p.uncapped && p.live && !p.live->empty && !p.live->waitingSlot){

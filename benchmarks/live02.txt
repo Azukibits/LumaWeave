@@ -1,0 +1,31 @@
+--test-ui
+origin=0,0 dpi=144 client=834x678 controls=14 ok=1
+origin=-2560,0 dpi=120 client=695x565 controls=14 ok=1
+origin=0,0 dpi=144 client=834x678 controls=14 ok=1
+focus_debounce=1
+map_and_timer=1 ticks=30 elapsed_ms=500
+loading_resume=1
+--test-slot
+slot_retention=1 waits=2
+--test-hud
+fps60=1 cpu=36 gpu=84 watts=179 temperature=59 vramMiB=9298 right=2548 top=12
+transparent=64775 ink=6249
+--test-fine
+capture=2560x1440 content=2560x1440
+frames=60 elapsed_ms=1156
+output=3840x2160 green=75..134 samples=55 mean_draw_ms=0.25673
+--test-history
+capture=2560x1440 content=2560x1440
+frames=60 elapsed_ms=1204
+output=3840x2160 green=75..133 samples=55 mean_draw_ms=0.36257
+history_draws=59
+--test-uncapped
+interval_100ns=160000 -> 0 hr=00000000
+capture=2560x1440 content=2560x1440
+paints=361 notifications=299 submitted=297 seconds=2.0009 fps=148.43 waits=0
+views=2 p99_gap_ms=10.746 p99_tick_ms=0.556 max_gap_ms=13.653
+--test-history-fast
+interval_100ns=160000 -> 0 hr=00000000
+capture=2560x1440 content=2560x1440
+paints=361 notifications=293 submitted=291 seconds=2.0034 fps=145.25 waits=0
+views=2 p99_gap_ms=12.379 p99_tick_ms=0.579 max_gap_ms=12.907

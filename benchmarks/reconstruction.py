@@ -5,7 +5,7 @@ import numpy as np
 def weights(t):
     return (-t*(1-t)**2/2, 1-2.5*t*t+1.5*t**3, t*(.5+2*t-1.5*t*t), -.5*t*t*(1-t))
 
-def score(ref, contour=False, previous=None, experiment=False, clean=False, noise=0, lines=False, refine=False):
+def score(ref, contour=False, previous=None, experiment=False, clean=False, noise=0, lines=False, refine=False, limit=False):
     # 3 high-resolution pixels span two low-resolution cells.
     def area(x):
         return np.stack([(2*x[:,::3]+x[:,1::3])/3,(x[:,1::3]+2*x[:,2::3])/3],2).reshape(len(x),-1,3)
@@ -64,6 +64,7 @@ def score(ref, contour=False, previous=None, experiment=False, clean=False, nois
                 mask=np.clip(5*spread-1.2,0,1)*np.clip(4*broad-1,0,1)
                 gain+=mask*(.24-.56*np.clip(3*np.minimum(abs((a+c-b-d)@luma),abs((a+b-c-d)@luma))[...,None],0,1))
                 if refine: gain+=mask*(.10-.22*np.clip(7*np.minimum(abs((a+c-b-d)@luma),abs((a+b-c-d)@luma))[...,None]-.35,0,1))*np.clip(2-4*structure,0,1)
+                if limit: gain-=.65*mask*np.clip(6-10*spread,0,1)*np.maximum(gain-.52,0)*np.clip(18*abs((mixed-blur)@luma)[...,None]-.45,0,1)
             spatial=np.clip(mixed+np.clip(gain*((mixed-blur)@luma)[...,None],-.065,.065),lo,hi)
             spatial+=structure*.35*(enhanced-spatial)
         result=spatial
