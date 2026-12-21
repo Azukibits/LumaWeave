@@ -27,3 +27,9 @@
 参数确定后改变配色、间距和线宽，另测 48 帧旋转平移序列。逐帧 RGB 均方根误差的平均值从 4.6534 降至 4.5987。该指标仅衡量每帧空间误差，不能量化闪烁或证明游戏人物更清晰。
 
 运行 Python 脚本 [angles02.py](../benchmarks/angles02.py) 可在 build 下生成图表和数据。参见[方向数据](../benchmarks/angles02.csv)、[旋转数据](../benchmarks/rotation.csv)和[实时程序日志](../benchmarks/live02.txt)。
+
+## 历史匹配的置信度
+
+[BasicVSR++](https://openaccess.thecvf.com/content/CVPR2022/papers/Chan_BasicVSR_Improving_Video_Super-Resolution_With_Enhanced_Propagation_and_Alignment_CVPR_2022_paper.pdf)用光流引导可变形对齐，结合二阶特征传播。[US20230147063A1](https://patents.google.com/patent/US20230147063A1/en)描述了利用渲染器运动矢量对齐历史帧的路径。织光只能观察最终颜色，五点搜索可能将重复纹理中的相似颜色误当成同一物体。
+
+待验证假设是跟踪最优和次优匹配的代价差，在存在歧义时减少历史权重。用重复栏杆、遮挡后显露的细线和静止纯色分别测试。对比单帧、现行时域和候选方案，记录显露首帧误差、稳定区闪烁和 GPU 时间。若闪烁加剧，则不采用。尚未验证新颖性。
