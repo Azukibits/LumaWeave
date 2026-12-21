@@ -26,6 +26,9 @@
 #include "live_adaptive.h"
 #include "live_fine.h"
 #include "live_history.h"
+#include "live_bounds.h"
+#include "live_resolve.h"
+#include "live_present.h"
 #include "hud.hpp"
 #include <dwmapi.h>
 using Microsoft::WRL::ComPtr;
@@ -63,17 +66,6 @@ LRESULT CALLBACK overlayProc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
     case WM_MOUSEACTIVATE:return MA_NOACTIVATE;
     case WM_NCHITTEST:return HTTRANSPARENT;
     case WM_PAINT:{PAINTSTRUCT ps{};HDC dc=BeginPaint(h,&ps);
-        if(GetWindowLongPtr(h,GWLP_USERDATA)){
-            auto box=[&](RECT r,COLORREF color){
-                SetDCBrushColor(dc,color);FillRect(dc,&r,HBRUSH(GetStockObject(DC_BRUSH)));
-            };
-            box({0,0,25,25},RGB(255,0,255));
-            for(int i=0;i<=1;i++){
-                COLORREF color=i?RGB(40,255,224):0;
-                box({i,10+i,25-i,15-i},color);
-                box({10+i,i,15-i,25-i},color);
-            }
-        }
         EndPaint(h,&ps);return 0;}
     }
     return DefWindowProc(h,msg,wp,lp);
@@ -150,39 +142,95 @@ struct Live {
         hasSlot=true;waitingSlot=false;
         return true;
     }
-    POINT lastPoint{};
+    struct CursorScope {
+        HMODULE dll=LoadLibraryExW(L"Magnification.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+        using Init=BOOL(WINAPI*)();
+        using Show=BOOL(WINAPI*)(BOOL);
+        Init init=dll?Init(GetProcAddress(dll,"MagInitialize")):nullptr;
+        Init done=dll?Init(GetProcAddress(dll,"MagUninitialize")):nullptr;
+        Show show=dll?Show(GetProcAddress(dll,"MagShowSystemCursor")):nullptr;
+        bool ready=false,hidden=false;
+        void hide(){
+            if(!ready && init && done && show)ready=init();
+            if(ready && !hidden)hidden=show(FALSE);
+        }
+        void restore(){if(hidden && show(TRUE))hidden=false;}
+        ~CursorScope(){restore();if(ready)done();if(dll)FreeLibrary(dll);}
+    } systemCursor;
+    // Recover premultiplied alpha from two composites without a colour key fringe.
+    static bool paintCursor(HWND window,HCURSOR cursor,int w,int h){
+        BITMAPINFO info{};
+        info.bmiHeader={sizeof(BITMAPINFOHEADER),w,-2*h,1,32,BI_RGB};
+        HDC dc=CreateCompatibleDC(nullptr);
+        DWORD* pixels=nullptr;
+        auto bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,reinterpret_cast<void**>(&pixels),nullptr,0);
+        if(!bitmap){DeleteDC(dc);return false;}
+        auto old=SelectObject(dc,bitmap);
+        int count=w*h;
+        std::fill_n(pixels,count,0xff000000u);
+        std::fill_n(pixels+count,count,0xffffffffu);
+        bool ok=DrawIconEx(dc,0,0,cursor,w,h,0,nullptr,DI_NORMAL) &&
+                DrawIconEx(dc,0,h,cursor,w,h,0,nullptr,DI_NORMAL);
+        GdiFlush();
+        for(int i=0;i<count;i++){
+            int alpha=255-std::max(0,int(pixels[i+count]&255)-int(pixels[i]&255));
+            pixels[i]=(pixels[i]&0xffffff)|(DWORD(alpha)<<24);
+        }
+        POINT zero{};SIZE size{w,h};
+        BLENDFUNCTION blend{AC_SRC_OVER,0,255,AC_SRC_ALPHA};
+        ok=ok && UpdateLayeredWindow(window,nullptr,nullptr,&size,dc,&zero,0,&blend,ULW_ALPHA);
+        SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);
+        return ok;
+    }
+    POINT lastPoint{},hot{};
+    HCURSOR shape{};
+    void releaseMarker(){
+        systemCursor.restore();
+        if(marker && IsWindowVisible(marker))ShowWindow(marker,SW_HIDE);
+    }
     void updateMarker(){
         CURSORINFO mouse{sizeof(mouse)};
-        if(!GetCursorInfo(&mouse) || !(mouse.flags&CURSOR_SHOWING)){
-            if(marker && IsWindowVisible(marker))ShowWindow(marker,SW_HIDE);
-            return;
-        }
+        if(GetForegroundWindow()!=game || !GetCursorInfo(&mouse) || !mouse.hCursor ||
+           !(mouse.flags&CURSOR_SHOWING))return releaseMarker();
         RECT src{},dst{};
         GetClientRect(game,&src);
         MapWindowPoints(game,nullptr,reinterpret_cast<POINT*>(&src),2);
         GetWindowRect(overlay,&dst);
         if(!PtInRect(&src,mouse.ptScreenPos) || EqualRect(&src,&dst) ||
-           src.right-src.left<2 || src.bottom-src.top<2){
-            if(marker && IsWindowVisible(marker))ShowWindow(marker,SW_HIDE);
-            return;
-        }
+           src.right-src.left<2 || src.bottom-src.top<2)return releaseMarker();
         POINT pt=mapHotspot(mouse.ptScreenPos,src,dst);
-        if(marker && IsWindowVisible(marker) && pt.x==lastPoint.x && pt.y==lastPoint.y)return;
-        if(!marker){
-            marker=CreateWindowEx(WS_EX_LAYERED|WS_EX_TRANSPARENT|WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW|WS_EX_TOPMOST,
-                L"LumaSurface",L"",WS_POPUP,0,0,25,25,overlay,nullptr,GetModuleHandle(nullptr),LPVOID(1));
-            if(!marker)throw E_FAIL;
-            SetLayeredWindowAttributes(marker,RGB(255,0,255),255,LWA_COLORKEY);
-        }
+        if(shape!=mouse.hCursor){
+            ICONINFO icon{};
+            if(!GetIconInfo(mouse.hCursor,&icon))return releaseMarker();
+            BITMAP bm{};
+            GetObject(icon.hbmMask,sizeof(bm),&bm);
+            DeleteObject(icon.hbmMask);
+            if(!icon.hbmColor)bm.bmHeight/=2;
+            else DeleteObject(icon.hbmColor);
+            if(!bm.bmWidth || !bm.bmHeight)return releaseMarker();
+            hot={LONG(icon.xHotspot),LONG(icon.yHotspot)};
+            if(!marker){
+                marker=CreateWindowEx(WS_EX_LAYERED|WS_EX_TRANSPARENT|WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW|WS_EX_TOPMOST,
+                    L"LumaSurface",L"",WS_POPUP,0,0,bm.bmWidth,bm.bmHeight,overlay,nullptr,GetModuleHandle(nullptr),mouse.hCursor);
+                if(!marker)return releaseMarker();
+            }
+            if(!paintCursor(marker,mouse.hCursor,bm.bmWidth,bm.bmHeight))return releaseMarker();
+            shape=mouse.hCursor;
+        }else if(IsWindowVisible(marker) && pt.x==lastPoint.x && pt.y==lastPoint.y)return;
         lastPoint=pt;
-        SetWindowPos(marker,HWND_TOPMOST,pt.x-12,pt.y-12,0,0,SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW);
+        if(SetWindowPos(marker,HWND_TOPMOST,pt.x-hot.x,pt.y-hot.y,0,0,SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW)
+           && GetForegroundWindow()==game)systemCursor.hide();
     }
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> ctx;
     ComPtr<IDXGISwapChain> chain;
     ComPtr<ID3D11RenderTargetView> target;
     ComPtr<ID3D11VertexShader> vs;
-    ComPtr<ID3D11PixelShader> ps,temporal;
+    ComPtr<ID3D11PixelShader> ps,temporal,blit;
+    ComPtr<ID3D11ComputeShader> resolve;
+    ComPtr<ID3D11RenderTargetView> mrt[3];
+    ComPtr<ID3D11ShaderResourceView> planes[4];
+    ComPtr<ID3D11UnorderedAccessView> resolved;
     ComPtr<ID3D11Texture2D> history,output;
     ComPtr<ID3D11ShaderResourceView> historyView;
     ULONGLONG historyAt=0;
@@ -196,7 +244,7 @@ struct Live {
             outGap=ms(maxSubmitGap);maxSubmitGap=0;
         }
         if(!hud)hud=std::make_unique<Hud>();
-        hud->show(display,frames,now,false,arrival?arrival->signals.load():-1,slotWaits,capGap,outGap);
+        hud->show(display,frames,now,false,arrival?arrival->signals.load():-1,slotWaits,capGap,outGap,overlay);
     }
     int reused=0;
     ComPtr<IDirect3D11CaptureFramePool> pool;
@@ -230,10 +278,11 @@ struct Live {
     std::unique_ptr<Hud> hud;
     bool primed=false;
     ULONGLONG mismatch=0;
-    void retire(){
+    void retire(bool keepHud=false){
+        releaseMarker();
         if(marker)DestroyWindow(marker);
         marker=nullptr;
-        hud.reset();
+        if(!keepHud)hud.reset();
         if(pool && arrival)pool->remove_FrameArrived(token);
         for(auto& entry:inputs)entry={};
         closeObject(session);closeObject(pool);
@@ -331,7 +380,18 @@ struct Live {
                 d.BindFlags=D3D11_BIND_SHADER_RESOURCE;d.MiscFlags=0;
                 check(device->CreateTexture2D(&d,nullptr,&history));
                 check(device->CreateShaderResourceView(history.Get(),nullptr,&historyView));
-                check(device->CreatePixelShader(byte_history,sizeof(byte_history),nullptr,&temporal));
+                check(device->CreatePixelShader(byte_bounds,sizeof(byte_bounds),nullptr,&temporal));
+                check(device->CreatePixelShader(byte_present,sizeof(byte_present),nullptr,&blit));
+                check(device->CreateComputeShader(byte_resolve,sizeof(byte_resolve),nullptr,&resolve));
+                for(int i=0;i<4;i++){
+                    d.Format=i==3?DXGI_FORMAT_R8G8B8A8_UNORM:DXGI_FORMAT_R16G16B16A16_FLOAT;
+                    d.BindFlags=D3D11_BIND_SHADER_RESOURCE|(i==3?D3D11_BIND_UNORDERED_ACCESS:D3D11_BIND_RENDER_TARGET);
+                    ComPtr<ID3D11Texture2D> tex;
+                    check(device->CreateTexture2D(&d,nullptr,&tex));
+                    check(device->CreateShaderResourceView(tex.Get(),nullptr,&planes[i]));
+                    if(i==3)check(device->CreateUnorderedAccessView(tex.Get(),nullptr,&resolved));
+                    else check(device->CreateRenderTargetView(tex.Get(),nullptr,&mrt[i]));
+                }
             }
         }
         else if(filter==Filter::Adaptive && ow>content.Width)
@@ -401,20 +461,30 @@ struct Live {
             check(device->CreateQuery(&q,&begin));check(device->CreateQuery(&q,&end));
             ctx->Begin(freq.Get());ctx->End(begin.Get());
         }
-        if(temporal){
-            auto now=GetTickCount64();
-            bool valid=historyAt && now-historyAt<42;
-            ctx->PSSetShader(valid?temporal.Get():ps.Get(),nullptr,0);
-            if(valid){
-                ctx->PSSetShaderResources(1,1,historyView.GetAddressOf());
-                reused++;
-            }
-            historyAt=now;
-        }
+        auto drawAt=GetTickCount64();
+        if(temporal && historyAt && drawAt-historyAt<42){
+            ID3D11RenderTargetView* targets[]={mrt[0].Get(),mrt[1].Get(),mrt[2].Get()};
+            ctx->OMSetRenderTargets(3,targets,nullptr);
+            ctx->PSSetShader(temporal.Get(),nullptr,0);
+            ctx->Draw(3,0);
+            ctx->OMSetRenderTargets(0,nullptr,nullptr);
+            ID3D11ShaderResourceView* inputs[]={planes[0].Get(),historyView.Get(),planes[1].Get(),planes[2].Get()};
+            ctx->CSSetShader(resolve.Get(),nullptr,0);
+            ctx->CSSetShaderResources(0,4,inputs);
+            ctx->CSSetUnorderedAccessViews(0,1,resolved.GetAddressOf(),nullptr);
+            ctx->Dispatch((outputW+15)/16,(outputH+7)/8,1);
+            ID3D11ShaderResourceView* none[4]{};
+            ID3D11UnorderedAccessView* nullView=nullptr;
+            ctx->CSSetShaderResources(0,4,none);
+            ctx->CSSetUnorderedAccessViews(0,1,&nullView,nullptr);
+            ctx->OMSetRenderTargets(1,target.GetAddressOf(),nullptr);
+            ctx->PSSetShader(blit.Get(),nullptr,0);
+            ctx->PSSetShaderResources(0,1,planes[3].GetAddressOf());
+            ++reused;
+        }else if(temporal)ctx->PSSetShader(ps.Get(),nullptr,0);
         ctx->Draw(3,0);
         if(temporal){
-            ID3D11ShaderResourceView* empty=nullptr;
-            ctx->PSSetShaderResources(1,1,&empty);
+            historyAt=drawAt;
             ctx->OMSetRenderTargets(0,nullptr,nullptr);
             ctx->CopyResource(history.Get(),output.Get());
         }
@@ -657,6 +727,14 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int){
         overlayClass.lpfnWndProc=overlayProc;overlayClass.hInstance=GetModuleHandle(nullptr);
         overlayClass.lpszClassName=L"LumaSurface";
         if(!RegisterClass(&overlayClass))throw HRESULT_FROM_WIN32(GetLastError());
+        if(wcscmp(args,L"--test-cursor")==0){
+            HWND testWindow=CreateWindowEx(WS_EX_LAYERED|WS_EX_TOOLWINDOW,L"LumaSurface",L"",WS_POPUP,
+                0,0,32,32,nullptr,nullptr,GetModuleHandle(nullptr),nullptr);
+            bool ok=testWindow && Live::paintCursor(testWindow,LoadCursor(nullptr,IDC_ARROW),32,32)
+                               && Live::paintCursor(testWindow,LoadCursor(nullptr,IDC_HAND),48,48);
+            if(testWindow)DestroyWindow(testWindow);
+            return ok?0:14;
+        }
         if(wcscmp(args,L"--test-slot")==0){
             Live live;
             live.slot=CreateEvent(nullptr,FALSE,FALSE,nullptr);
@@ -669,11 +747,15 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int){
             return ok?0:11;
         }
         if(wcscmp(args,L"--test-hud")==0){
+            HWND parent=CreateWindowEx(WS_EX_TOOLWINDOW,L"LumaSurface",L"",WS_POPUP,0,0,10,10,nullptr,nullptr,GetModuleHandle(nullptr),nullptr);
             Hud hud;
             RECT area{0,0,2560,1440};
-            hud.show(area,10,1000,true,10,0);
+            hud.show(area,10,1000,true,10,0,-1,0,parent);
+            if(!parent || GetWindow(hud.window,GW_OWNER)!=parent)return 12;
             Sleep(1400);
-            hud.show(area,70,2000,true,110,2,17,29);
+            hud.show(area,70,2000,false,110,2,17,29,parent);
+            if(!IsWindowVisible(hud.window))return 13;
+            ShowWindow(hud.window,SW_HIDE);
             wchar_t label[200]{};GetWindowText(hud.window,label,200);
             RECT bounds{};GetWindowRect(hud.window,&bounds);
             printf("fps60=%d cpu=%d gpu=%d watts=%d temperature=%d vramMiB=%d right=%ld top=%ld\n",

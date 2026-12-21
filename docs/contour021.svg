@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 310">
+<rect width="800" height="310" rx="16" fill="#101b29"/>
+<g font-family="Segoe UI,Microsoft YaHei,sans-serif" fill="#eff7ff" font-size="16">
+<text x="32" y="39" font-size="21">动态轮廓 · 误差相对变化</text>
+<text x="560" y="39" fill="#8faaca">0.2.1 对比 0.2.0</text>
+<text x="32" y="71" fill="#63e0c0">时间误差</text><text x="150" y="71" fill="#ffbf78">单帧误差</text>
+<path d="M500 83V263" stroke="#8faaca"/>
+<text x="32" y="118">发丝状曲线</text>
+<rect x="226.1810305402716" y="94" width="273.8189694597284" height="12" rx="3" fill="#63e0c0"/>
+<text x="219.1810305402716" y="105" text-anchor="end">-6.85%</text>
+<rect x="492.21446916173005" y="115" width="7.785530838269938" height="12" rx="3" fill="#ffbf78"/>
+<text x="485.21446916173005" y="126" text-anchor="end">-0.19%</text>
+<text x="32" y="178">圆弧</text>
+<rect x="267.52168968713045" y="154" width="232.47831031286955" height="12" rx="3" fill="#63e0c0"/>
+<text x="260.52168968713045" y="165" text-anchor="end">-5.81%</text>
+<rect x="500" y="175" width="114.2823634586465" height="12" rx="3" fill="#ffbf78"/>
+<text x="621.2823634586465" y="186" text-anchor="start">+2.86%</text>
+<text x="32" y="238">斜边</text>
+<rect x="213.86655224918093" y="214" width="286.1334477508191" height="12" rx="3" fill="#63e0c0"/>
+<text x="206.86655224918093" y="225" text-anchor="end">-7.15%</text>
+<rect x="500" y="235" width="108.14869203825772" height="12" rx="3" fill="#ffbf78"/>
+<text x="615.1486920382578" y="246" text-anchor="start">+2.70%</text>
+<text x="32" y="290" fill="#adc2d7">32 组模拟序列 · 负值表示误差降低</text></g></svg>

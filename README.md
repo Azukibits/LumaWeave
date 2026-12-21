@@ -1,16 +1,24 @@
 # LumaWeave 织光
 
-[下载织光 Live 0.2](https://github.com/Azukibits/LumaWeave/releases/download/v0.2.0/LumaLive.exe) · [使用说明](live/使用说明.txt) · [技术论文](docs/PAPER.md)
+[下载织光 Live 0.2.1](https://github.com/Azukibits/LumaWeave/releases/download/v0.2.1/LumaLive.exe) · [使用说明](live/使用说明.txt) · [技术论文](docs/PAPER.md)
 
 在 Windows 桌面上实时放大游戏窗口。把游戏设为 2560×1440 窗口，选择游戏并点击「启动并切回游戏」，在 4K 显示器上按原比例全屏输出。默认使用人物细节，帧率跟随输入。独占全屏、HDR 和受保护窗口不保证兼容。
 
 按 Ctrl + Alt + F7 查看性能，F8 同组合键停止。LW 表示输出提交率，不能代替游戏帧率。
 
-## 细线重建
+## 动态轮廓
 
-在 19 个方向中，11 个方向的重建误差下降，8 个略有上升。旋转序列平均逐帧误差下降约 1.18%。[实验方法与局限](docs/PAPER.md) · [首发版本](https://github.com/Azukibits/LumaWeave/releases/tag/v0.1.0)
+启动游戏后，织光会尝试选中游戏窗口。确认目标，再点「启动并切回游戏」。手选优先。默认的「人物细节 · 动态轮廓」只使用当前帧。5C 时域重建供实验，额外占用显存和 GPU 时间。显卡接近满载时建议使用默认模式。
 
-![彩色细线误差降幅](docs/angles02.svg)
+下图比较两个正式版的默认模式。32 组模拟样本每帧水平移动一个像素。时间误差降低，弧线和斜边的单帧误差有所增加。结果不代表游戏帧率或与 DLSS 的差距。
+
+![单帧和时间误差相对变化](docs/contour021.svg)
+
+[实验方法与区间估计](docs/PAPER.md) · [原始数据](benchmarks/contour021.csv) · [更新记录](CHANGELOG.md)
+
+## 复现
+
+运行 `python benchmarks/contour021.py` 重新生成 CSV 和图表。建议在干净的工作目录运行。
 
 ## 构建
 

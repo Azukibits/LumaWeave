@@ -90,11 +90,11 @@ struct Hud {
         if(!UpdateLayeredWindow(window,nullptr,nullptr,&dims,dc,&zero,0,&blend,ULW_ALPHA))ink=0;
         SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);
     }
-    void show(RECT area,int frames,ULONGLONG now,bool hidden=false,int arrivals=-1,int queued=0,int capGap=-1,int outGap=0){
+    void show(RECT area,int frames,ULONGLONG now,bool hidden=false,int arrivals=-1,int queued=0,int capGap=-1,int outGap=0,HWND owner=nullptr){
         if(!window){
             window=CreateWindowEx(WS_EX_NOACTIVATE|WS_EX_TRANSPARENT|WS_EX_LAYERED|WS_EX_TOOLWINDOW|WS_EX_TOPMOST,
                 L"LumaSurface",L"",WS_POPUP,area.right-200,area.top+10,100,40,
-                nullptr,nullptr,GetModuleHandle(nullptr),nullptr);
+                owner,nullptr,GetModuleHandle(nullptr),nullptr);
             if(!window)return;
             int dpi=GetDpiForWindow(window);
             font=CreateFont(-MulDiv(15,dpi,96),0,0,0,600,0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,L"Segoe UI");
@@ -112,6 +112,7 @@ struct Hud {
         auto line=L"CAP "+value(cap,L"")+L"   LW "+value(fps,L" FPS")+L"   Q "+std::to_wstring(queued-waits)+L"   MAX "+value(capGap,L"/")+value(outGap,L" ms")+L"   CPU "+value(sensors.cpu,L"%")+
             L"    GPU "+value(sensors.gpu,L"%")+L"    "+value(sensors.watts,L" W")+L"    "+value(sensors.temperature,L" °C")+L"    VRAM "+value(sensors.vram,L" MiB");
         draw(line.c_str());
+        if(!hidden)SetWindowPos(window,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW);
         since=now;count=frames;captured=arrivals;waits=queued;
     }
 };

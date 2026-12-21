@@ -16,7 +16,11 @@ float4 cubic(float t) {
     float u=1-t;
     return float4(-.5*t*u*u,1-2.5*t*t+1.5*t*t*t,t*(.5+2*t-1.5*t*t),-.5*t*t*u);
 }
+#ifdef BOUNDS
+float4 ps(Vertex v,out float4 low:SV_Target1,out float4 high:SV_Target2):SV_Target0 {
+#else
 float4 ps(Vertex v):SV_Target {
+#endif
     int2 size=extent;
     float2 uv=v.uv*size-.5;
     int2 p=int2(floor(uv));
@@ -28,9 +32,11 @@ float4 ps(Vertex v):SV_Target {
         float3 delta=clamp(.35*(m-.25*(l+r+t+b0)),-.035,.035);
         return float4(saturate(m+delta),1);
 #else
-    float3 a=texel(p,size), b=texel(p+int2(1,0),size);
-    float3 c=texel(p+int2(0,1),size), d=texel(p+1,size);
 #ifdef DETAIL
+    const int4 offsets=int4(-1,0,1,2);
+    int4 sx=origin.x+clamp(p.x+offsets,0,size.x-1);
+    int4 sy=origin.y+clamp(p.y+offsets,0,size.y-1);
+    float3 a,b,c,d;
     float4 wx=cubic(frac(uv.x)),wy=cubic(frac(uv.y));
     float3 sum=0;
 #ifdef BOOST
@@ -45,7 +51,11 @@ float4 ps(Vertex v):SV_Target {
     [unroll] for(int y=0;y<4;y++){
         float3 row=0,softRow=0;
         [unroll] for(int x=0;x<4;x++){
-            float3 sampleRGB=texel(p+int2(x,y)-1,size);
+            float3 sampleRGB=source.Load(int3(sx[x],sy[y],0)).rgb;
+            if(y==1 && x==1) a=sampleRGB;
+            if(y==1 && x==2) b=sampleRGB;
+            if(y==2 && x==1) c=sampleRGB;
+            if(y==2 && x==2) d=sampleRGB;
 #ifdef FINE
             float value=sampleRGB.g;
             minG=min(minG,value);
@@ -62,6 +72,9 @@ float4 ps(Vertex v):SV_Target {
 #endif
     }
     float3 lo=min(min(a,b),min(c,d)),hi=max(max(a,b),max(c,d));
+#ifdef BOUNDS
+    low=float4(lo,1);high=float4(hi,1);
+#endif
     sum=clamp(sum,lo,hi);
 #ifdef BOOST
     const float3 luma=float3(.2126,.7152,.0722);
@@ -73,7 +86,11 @@ float4 ps(Vertex v):SV_Target {
     float3 base=lerp(lerp(a,b,phase.x),lerp(c,d,phase.x),phase.y);
     float3 tri=base+along*(a-b-c+d);
     float3 unsmoothed=sum;
+#if defined(FINE) && !defined(BOUNDS) && !defined(HISTORY)
+    sum=lerp(sum,tri,saturate(6*edge));
+#else
     sum=lerp(sum,tri,.65*edge);
+#endif
     float gxFine=abs(dot(a+c-b-d,luma)),gyFine=abs(dot(a+b-c-d,luma));
     float broad=saturate(gxFine+gyFine);
 #ifdef FINE
@@ -91,8 +108,15 @@ float4 ps(Vertex v):SV_Target {
     gain+=lineMask*(.10-.22*saturate(7*min(gxFine,gyFine)-.35))*saturate(2-4*structure);
     float detailY=dot(sum-blur,luma);
     gain-=.65*lineMask*saturate(6-10*spread)*max(gain-.52,0)*saturate(18*abs(detailY)-.45);
+#if !defined(BOUNDS) && !defined(HISTORY)
+    gain*=1-.25*lineMask*(1-structure);
+#endif
     sum=clamp(sum+clamp(gain*detailY,-.065,.065),lo,hi);
+#if !defined(BOUNDS) && !defined(HISTORY)
+    sum=lerp(sum,boost,.45*structure);
+#else
     sum=lerp(sum,boost,.35*structure);
+#endif
 #ifdef HISTORY
     uint width,height;
     previous.GetDimensions(width,height);
@@ -122,6 +146,8 @@ float4 ps(Vertex v):SV_Target {
 #endif
     return float4(sum,1);
 #else
+    float3 a=texel(p,size), b=texel(p+int2(1,0),size);
+    float3 c=texel(p+int2(0,1),size), d=texel(p+1,size);
     float3 weights=float3(.2126,.7152,.0722);
     float gx=dot(abs(a-b)+abs(c-d),weights);
     float gy=dot(abs(a-c)+abs(b-d),weights);
@@ -131,3 +157,4 @@ float4 ps(Vertex v):SV_Target {
 #endif
 #endif
 }
+float4 present(float4 p:SV_Position):SV_Target { return source.Load(int3(int2(p.xy),0)); }
