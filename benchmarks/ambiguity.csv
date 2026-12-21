@@ -1,0 +1,13 @@
+scene,path,rmse,temporal_error,reveal_rmse
+flat,single,2.00637,2.84281,NA
+flat,history,1.55752,1.99788,NA
+flat,gap,1.95309,2.74119,NA
+rail,single,4.60187,5.63592,NA
+rail,history,4.33117,3.93621,NA
+rail,gap,4.23397,4.13849,NA
+rail_fast,single,4.60227,5.63781,NA
+rail_fast,history,5.62867,6.10599,NA
+rail_fast,gap,5.57201,5.97171,NA
+reveal,single,3.51127,2.47917,7.79667
+reveal,history,3.57029,2.41907,8.50341
+reveal,gap,3.52977,2.48674,8.01688

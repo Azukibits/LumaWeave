@@ -5,7 +5,7 @@ import numpy as np
 def weights(t):
     return (-t*(1-t)**2/2, 1-2.5*t*t+1.5*t**3, t*(.5+2*t-1.5*t*t), -.5*t*t*(1-t))
 
-def score(ref, contour=False, previous=None, experiment=False, clean=False, noise=0, lines=False, refine=False, limit=False):
+def score(ref, contour=False, previous=None, experiment=False, clean=False, noise=0, lines=False, refine=False, limit=False, margin=0):
     # 3 high-resolution pixels span two low-resolution cells.
     def area(x):
         return np.stack([(2*x[:,::3]+x[:,1::3])/3,(x[:,1::3]+2*x[:,2::3])/3],2).reshape(len(x),-1,3)
@@ -72,12 +72,15 @@ def score(ref, contour=False, previous=None, experiment=False, clean=False, nois
             pad=np.pad(previous,((1,1),(1,1),(0,0)),mode="edge")
             best=previous
             cost=np.max(abs(spatial-previous),axis=-1,keepdims=True)
+            if margin: second=np.full_like(cost,np.inf)
             for xx,yy in ((0,1),(2,1),(1,0),(1,2)):
                 match=pad[yy:yy+h,xx:xx+w]
                 err=np.max(abs(spatial-match),axis=-1,keepdims=True)+.003
+                if margin: second=np.minimum(second,np.maximum(cost,err))
                 best=np.where(err<cost,match,best)
                 cost=np.minimum(err,cost)
             gate=np.clip(1-cost/.14,0,1)
+            if margin: gate*=np.clip((second-cost)/margin,0,1)
             result=np.clip(spatial+.45*gate*(best-spatial),lo,hi)
         return final,spatial,result
     if contour:
