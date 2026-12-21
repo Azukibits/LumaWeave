@@ -354,6 +354,7 @@ int run(bool test){
         MessageBoxW(nullptr,L"已有织光面板运行。请先退出旧版，避免重复放大或快捷键冲突。",L"织光 Live",MB_OK|MB_ICONINFORMATION);
         return 0;
     }
+    wc.hIcon=LoadIcon(wc.hInstance,MAKEINTRESOURCE(101));
     wc.hCursor=LoadCursor(nullptr,IDC_ARROW);wc.lpszClassName=L"WeaveLivePanel";
     wc.hbrBackground=p.background;
     if(!RegisterClass(&wc))return 1;

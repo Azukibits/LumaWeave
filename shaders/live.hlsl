@@ -89,7 +89,9 @@ float4 ps(Vertex v):SV_Target {
     float lineMask=saturate(5*spread-1.2)*saturate(4*broad-1);
     gain+=lineMask*(.24-.56*saturate(3*min(gxFine,gyFine)));
     gain+=lineMask*(.10-.22*saturate(7*min(gxFine,gyFine)-.35))*saturate(2-4*structure);
-    sum=clamp(sum+clamp(gain*dot(sum-blur,luma),-.065,.065),lo,hi);
+    float detailY=dot(sum-blur,luma);
+    gain-=.65*lineMask*saturate(6-10*spread)*max(gain-.52,0)*saturate(18*abs(detailY)-.45);
+    sum=clamp(sum+clamp(gain*detailY,-.065,.065),lo,hi);
     sum=lerp(sum,boost,.35*structure);
 #ifdef HISTORY
     uint width,height;
