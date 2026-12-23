@@ -21,7 +21,7 @@ struct Panel {
         constexpr int rates[]{0,60,48,30};
         return rates[SendMessage(cap,CB_GETCURSEL,0,0)];
     }
-    Filter chosen()const{return SendMessage(mode,CB_GETCURSEL,0,0)==1?Filter::History:Filter::Fine;}
+    Filter chosen()const{auto i=SendMessage(mode,CB_GETCURSEL,0,0);return i==2?Filter::Light:i==1?Filter::History:Filter::Fine;}
     void schedule(){
         auto now=Clock::now();
         next+=period;
@@ -180,7 +180,8 @@ struct Panel {
         mode=control(L"COMBOBOX",L"",3,28,196,308,112,combo);
         SendMessage(mode,CB_ADDSTRING,0,LPARAM(L"人物细节 · 动态轮廓"));
         SendMessage(mode,CB_ADDSTRING,0,LPARAM(L"5C 时域重建（测试）"));
-        SendMessage(mode,CB_SETCURSEL,0,0);
+        SendMessage(mode,CB_ADDSTRING,0,LPARAM(L"纹理重建 · 1.5×（测试）"));
+        SendMessage(mode,CB_SETCURSEL,2,0);
         cap=control(L"COMBOBOX",L"",9,346,196,182,174,combo);
         for(auto label:{L"跟随输入 · 不限帧",L"输出上限 60 FPS",L"输出上限 48 FPS",L"输出上限 30 FPS"})
             SendMessage(cap,CB_ADDSTRING,0,LPARAM(label));
@@ -276,7 +277,7 @@ struct Panel {
             previous.reset();
             wchar_t info[200];
             const wchar_t* kind=live->outputW==live->content.Width && live->outputH==live->content.Height?
-                L"同尺寸轻锐化":live->outputW>live->content.Width?(filter==Filter::History?L"时域稳定":filter==Filter::Fine?L"人物细节 · 动态轮廓":filter==Filter::Adaptive?L"边缘自适应":filter==Filter::Boost?L"细节增强":filter==Filter::Cubic?L"清晰放大":L"轻量放大"):L"缩小显示";
+                L"同尺寸轻锐化":live->outputW>live->content.Width?(filter==Filter::History?L"时域稳定":live->light?L"纹理重建 1.5×":(filter==Filter::Light || filter==Filter::Fine)?L"人物细节 · 动态轮廓":filter==Filter::Adaptive?L"边缘自适应":filter==Filter::Boost?L"细节增强":filter==Filter::Cubic?L"清晰放大":L"轻量放大"):L"缩小显示";
             swprintf(info,200,L"最近捕获  %d × %d    →    %d × %d    ·    %ls",live->content.Width,
                 live->content.Height,live->outputW,live->outputH,kind);
             SetWindowText(details,info);
@@ -459,14 +460,14 @@ int run(bool test){
     RECT r{0,0,p.px(752),p.px(452)};
     DWORD style=WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX;
     AdjustWindowRectExForDpi(&r,style,FALSE,0,p.dpi);
-    HWND h=CreateWindow(wc.lpszClassName,L"织光 Live 0.2.1",style,CW_USEDEFAULT,CW_USEDEFAULT,
+    HWND h=CreateWindow(wc.lpszClassName,L"织光 Live · 画质实验版",style,CW_USEDEFAULT,CW_USEDEFAULT,
         r.right-r.left,r.bottom-r.top,nullptr,nullptr,wc.hInstance,&p);
     if(!h)return 1;
     BOOL dark=TRUE;
     DwmSetWindowAttribute(h,20,&dark,sizeof(dark));
     p.fit();
     if(test){
-        bool ok=SendMessage(p.mode,CB_GETCOUNT,0,0)==2 && p.chosen()==Filter::Fine && SendMessage(p.cap,CB_GETCOUNT,0,0)==4 && p.selectedRate()==0 && p.startButton && p.status;
+        bool ok=SendMessage(p.mode,CB_GETCOUNT,0,0)==3 && p.chosen()==Filter::Light && SendMessage(p.cap,CB_GETCOUNT,0,0)==4 && p.selectedRate()==0 && p.startButton && p.status;
         SendMessage(h,WM_COMMAND,8,0);
         ok=ok && p.monitoring;
         SendMessage(h,WM_HOTKEY,4,0);
@@ -476,6 +477,7 @@ int run(bool test){
         SendMessage(p.list,CB_ADDSTRING,0,LPARAM(L"游戏示例  ·  无边框全屏"));
         SendMessage(p.list,CB_SETCURSEL,0,0);
         ok=ok && SendMessage(p.list,CB_GETCURSEL,0,0)==0;
+        SendMessage(p.mode,CB_SETCURSEL,2,0);ok=ok && p.chosen()==Filter::Light;
         SendMessage(p.mode,CB_SETCURSEL,1,0);
         ok=ok && p.chosen()==Filter::History;
         std::vector<RECT> screens;

@@ -25,6 +25,7 @@
 #include "live_boost.h"
 #include "live_adaptive.h"
 #include "live_fine.h"
+#include "texture.h"
 #include "live_history.h"
 #include "live_bounds.h"
 #include "live_resolve.h"
@@ -70,7 +71,7 @@ LRESULT CALLBACK overlayProc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
     }
     return DefWindowProc(h,msg,wp,lp);
 }
-enum class Filter { Adaptive, Preview, Fast, Cubic, Boost, Fine, History };
+enum class Filter { Adaptive, Preview, Fast, Cubic, Boost, Fine, History, Light };
 POINT mapHotspot(POINT pt,RECT src,RECT dst){
     auto axis=[](LONG x,LONG a,LONG b,LONG c,LONG d){
         return c+MulDiv(x-a,d-c-1,b-a-1);
@@ -234,6 +235,8 @@ struct Live {
     ComPtr<ID3D11Texture2D> history,output;
     ComPtr<ID3D11ShaderResourceView> historyView;
     ULONGLONG historyAt=0;
+    std::unique_ptr<FILE,decltype(&fclose)> telemetry{nullptr,&fclose};
+    int lastSignals=0,peakSignals=0,over25=0,over50=0;
     LONGLONG lastSubmit=0,maxSubmitGap=0;
     void showStats(ULONGLONG now){
         int capGap=-1,outGap=0;
@@ -242,11 +245,23 @@ struct Live {
             auto ms=[&](LONGLONG ticks){return int((ticks*1000+freq.QuadPart/2)/freq.QuadPart);};
             if(arrival)capGap=ms(arrival->maxGap.exchange(0));
             outGap=ms(maxSubmitGap);maxSubmitGap=0;
+            if(hud && hud->window){
+                if(!telemetry)telemetry.reset(_wfopen(L"A:\\codex\\Records\\trial337.csv",L"a"));
+                if(auto f=telemetry.get()){
+                    fprintf(f,"%llu,%llu,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n",
+                        now,now-hud->since,content.Width,content.Height,outputW,outputH,
+                        light?2:int(temporal!=nullptr),frames-hud->count,reused-logged,capGap,outGap,
+                        slotWaits-hud->waits,hud->sensors.cpu.load(),hud->sensors.gpu.load(),
+                        hud->sensors.watts.load(),hud->sensors.vram.load(),over25,over50,peakSignals);
+                    fflush(f);
+                }
+            }
+            logged=reused;over25=over50=peakSignals=0;
         }
         if(!hud)hud=std::make_unique<Hud>();
         hud->show(display,frames,now,false,arrival?arrival->signals.load():-1,slotWaits,capGap,outGap,overlay);
     }
-    int reused=0;
+    int reused=0, logged=0;
     ComPtr<IDirect3D11CaptureFramePool> pool;
     ComPtr<IGraphicsCaptureSession> session;
     ComPtr<IGraphicsCaptureItem> item;
@@ -293,6 +308,7 @@ struct Live {
         if(slot)CloseHandle(slot);
         if(overlay) DestroyWindow(overlay);
     }
+    bool light=false;
     void start(HWND window,Filter filter,bool probe=false,bool legacy=false,bool unlimited=false){
         bool small=filter==Filter::Preview;
         game=window;
@@ -372,8 +388,10 @@ struct Live {
         ctx->PSSetConstantBuffers(0,1,region.GetAddressOf());
         if(ow==content.Width && oh==content.Height)
             check(device->CreatePixelShader(byte_sharp,sizeof(byte_sharp),nullptr,&ps));
-        else if((filter==Filter::History || filter==Filter::Fine) && ow>content.Width){
-            check(device->CreatePixelShader(byte_fine,sizeof(byte_fine),nullptr,&ps));
+        else if((filter==Filter::History || filter==Filter::Fine || filter==Filter::Light) && ow>content.Width){
+            light=filter==Filter::Light && ow*2==content.Width*3 && oh*2==content.Height*3;
+            if(light)check(device->CreatePixelShader(byte_light,sizeof(byte_light),nullptr,&ps));
+            else check(device->CreatePixelShader(byte_fine,sizeof(byte_fine),nullptr,&ps));
             if(filter==Filter::History){
                 output=back;
                 D3D11_TEXTURE2D_DESC d{};back->GetDesc(&d);
@@ -401,6 +419,7 @@ struct Live {
         else if(filter==Filter::Cubic && ow>content.Width)
             check(device->CreatePixelShader(byte_detail,sizeof(byte_detail),nullptr,&ps));
         else check(device->CreatePixelShader(byte_ps,sizeof(byte_ps),nullptr,&ps));
+        printf("diag capture=%dx%d output=%dx%d scale=%.4f light=%d filter=%d sharp_branch=%d\n",content.Width,content.Height,ow,oh,double(ow)/content.Width,light?1:0,int(filter),(ow==content.Width&&oh==content.Height)?1:0);
         D3D11_VIEWPORT vp{0,0,float(ow),float(oh),0,1};
         ctx->RSSetViewports(1,&vp);
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -513,7 +532,7 @@ struct Live {
             UINT64 a{},b{};
             if(frames>=5 && ctx->GetData(freq.Get(),&timing,sizeof(timing),0)==S_OK && !timing.Disjoint &&
                 ctx->GetData(begin.Get(),&a,sizeof(a),0)==S_OK && ctx->GetData(end.Get(),&b,sizeof(b),0)==S_OK){
-                total+=1000.0*(b-a)/timing.Frequency;
+                printf("draw %.7f\n",1000.0*(b-a)/timing.Frequency);total+=1000.0*(b-a)/timing.Frequency;
                 samples++;
             }
         }
@@ -528,7 +547,18 @@ struct Live {
         check(hr);
         if(hud){
             LARGE_INTEGER t{};QueryPerformanceCounter(&t);
-            if(lastSubmit)maxSubmitGap=std::max(maxSubmitGap,t.QuadPart-lastSubmit);
+            int signals=arrival?arrival->signals.load(std::memory_order_relaxed):0;
+            if(lastSubmit){
+                static const auto hz=[](){ LARGE_INTEGER f{};QueryPerformanceFrequency(&f);return f.QuadPart; }();
+                auto gap=t.QuadPart-lastSubmit;
+                over25+=gap>hz/40;
+                over50+=gap>hz/20;
+                if(gap>maxSubmitGap){
+                    maxSubmitGap=gap;
+                    peakSignals=arrival?signals-lastSignals:-1;
+                }
+            }
+            lastSignals=signals;
             lastSubmit=t.QuadPart;
         }else lastSubmit=0;
         if(!frames++ && !test && !hidden)ShowWindow(overlay,SW_SHOWNOACTIVATE);
@@ -716,10 +746,12 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int){
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     bool framed=wcscmp(args,L"--test-borderless")==0;
     auto is=[&](const wchar_t* key){return wcscmp(args,key)==0;};
-    Filter filter=is(L"--test-fast")?Filter::Fast:is(L"--test-classic")?Filter::Cubic:
-        is(L"--test-boost")?Filter::Boost:(is(L"--test-fine") || is(L"--test-default-interval") || is(L"--test-uncapped") || is(L"--test-blt") || is(L"--test-pacing"))?Filter::Fine:(is(L"--test-history") || is(L"--test-history-fast"))?Filter::History:is(L"--test")?Filter::Preview:Filter::Adaptive;
+    Filter filter=(is(L"--test-light") || is(L"--test-light-4k"))?Filter::Light:is(L"--test-fast")?Filter::Fast:is(L"--test-classic")?Filter::Cubic:
+        is(L"--test-boost")?Filter::Boost:(is(L"--test-fine") || is(L"--test-fine-4k") || is(L"--test-default-interval") || is(L"--test-uncapped") || is(L"--test-blt") || is(L"--test-pacing"))?Filter::Fine:(is(L"--test-history") || is(L"--test-history-fast"))?Filter::History:is(L"--test")?Filter::Preview:Filter::Adaptive;
+    // diagnostic-only addition: --test-light-4k / --test-fine-4k let the Light/Fine
+    // paths be exercised at native 3840x2160; no existing flag's behavior changes.
     bool move=is(L"--test-move");
-    int width=is(L"--test-4k")?3840:move || is(L"--test-full") || is(L"--test")?320:2560;
+    int width=(is(L"--test-4k") || is(L"--test-light-4k") || is(L"--test-fine-4k"))?3840:move || is(L"--test-full") || is(L"--test")?320:2560;
     bool test=is(L"--test-flip") || framed || move || filter!=Filter::Adaptive || is(L"--test-full") || is(L"--test-2k") || is(L"--test-4k");
     try {
         check(RoInitialize(RO_INIT_MULTITHREADED));

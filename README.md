@@ -1,3 +1,17 @@
+# 织光 Live 0.3.0-rc.1
+
+这是供实机测试的候选版。下载 LumaLive.exe，桌面保持 3840×2160，游戏使用 2560×1440 窗口。选择「纹理重建 · 1.5×（测试）」后启动并切回游戏。
+
+本版复用 24 个纹理采样点，按局部峰谷修正细线。建议对比转动镜头时的发丝、衣饰边缘，以及战斗时前景遮挡和帧时间。
+
+合成测试中，相对 Q8 的 104 项 8 位指标均通过。与前一细节候选版相比，有一项竖直运动误差上升约 0.16%。1440p 到 4K 的 GPU 绘制中位耗时由 0.200 ms 增至 0.233 ms，每版 220 次。尚未完成《鸣潮》实测，这些数据不能代表游戏帧率或输入延迟。
+
+开启监控时，如果本地 A:\codex\Records 目录存在且可写，程序会向 trial337.csv 追加帧间隔、分辨率与硬件性能数据。
+
+[返回稳定版 v0.2.1](https://github.com/Azukibits/LumaWeave/releases/tag/v0.2.1)
+
+## 稳定版资料
+
 # LumaWeave 织光
 
 [下载织光 Live 0.2.1](https://github.com/Azukibits/LumaWeave/releases/download/v0.2.1/LumaLive.exe) · [使用说明](live/使用说明.txt) · [技术论文](docs/PAPER.md)

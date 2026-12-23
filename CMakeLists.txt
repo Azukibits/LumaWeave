@@ -86,3 +86,8 @@ foreach(entry present resolve)
  add_custom_command(OUTPUT "${out}" COMMAND "${FXC}" /nologo /WX /T ${profile} /E ${fn} /Vn byte_${entry} /Fh "${out}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${src}.hlsl" DEPENDS shaders/${src}.hlsl VERBATIM)
  target_sources(LumaLive PRIVATE "${out}")
 endforeach()
+set(texture_header "${CMAKE_CURRENT_BINARY_DIR}/texture.h")
+add_custom_command(OUTPUT "${texture_header}"
+ COMMAND "${FXC}" /nologo /T ps_5_0 /E ps /D LIMIT=1 /Vn byte_light /Fh "${texture_header}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/texture.hlsl"
+ DEPENDS shaders/texture.hlsl VERBATIM)
+target_sources(LumaLive PRIVATE "${texture_header}")
