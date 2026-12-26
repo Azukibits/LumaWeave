@@ -236,8 +236,6 @@ struct Live {
     ComPtr<ID3D11Texture2D> history,output;
     ComPtr<ID3D11ShaderResourceView> historyView;
     ULONGLONG historyAt=0;
-    std::unique_ptr<FILE,decltype(&fclose)> telemetry{nullptr,&fclose};
-    int lastSignals=0,peakSignals=0,over25=0,over50=0;
     LONGLONG lastSubmit=0,maxSubmitGap=0;
     void showStats(ULONGLONG now){
         int capGap=-1,outGap=0;
@@ -246,23 +244,11 @@ struct Live {
             auto ms=[&](LONGLONG ticks){return int((ticks*1000+freq.QuadPart/2)/freq.QuadPart);};
             if(arrival)capGap=ms(arrival->maxGap.exchange(0));
             outGap=ms(maxSubmitGap);maxSubmitGap=0;
-            if(hud && hud->window){
-                if(!telemetry)telemetry.reset(_wfopen(L"A:\\codex\\Records\\trial337.csv",L"a"));
-                if(auto f=telemetry.get()){
-                    fprintf(f,"%llu,%llu,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n",
-                        now,now-hud->since,content.Width,content.Height,outputW,outputH,
-                        light?2:int(temporal!=nullptr),frames-hud->count,reused-logged,capGap,outGap,
-                        slotWaits-hud->waits,hud->sensors.cpu.load(),hud->sensors.gpu.load(),
-                        hud->sensors.watts.load(),hud->sensors.vram.load(),over25,over50,peakSignals);
-                    fflush(f);
-                }
-            }
-            logged=reused;over25=over50=peakSignals=0;
         }
         if(!hud)hud=std::make_unique<Hud>();
         hud->show(display,frames,now,false,arrival?arrival->signals.load():-1,slotWaits,capGap,outGap,overlay);
     }
-    int reused=0, logged=0;
+    int reused=0;
     ComPtr<IDirect3D11CaptureFramePool> pool;
     ComPtr<IGraphicsCaptureSession> session;
     ComPtr<IGraphicsCaptureItem> item;
@@ -578,18 +564,7 @@ struct Live {
         check(hr);
         if(hud){
             LARGE_INTEGER t{};QueryPerformanceCounter(&t);
-            int signals=arrival?arrival->signals.load(std::memory_order_relaxed):0;
-            if(lastSubmit){
-                static const auto hz=[](){ LARGE_INTEGER f{};QueryPerformanceFrequency(&f);return f.QuadPart; }();
-                auto gap=t.QuadPart-lastSubmit;
-                over25+=gap>hz/40;
-                over50+=gap>hz/20;
-                if(gap>maxSubmitGap){
-                    maxSubmitGap=gap;
-                    peakSignals=arrival?signals-lastSignals:-1;
-                }
-            }
-            lastSignals=signals;
+            if(lastSubmit && t.QuadPart-lastSubmit>maxSubmitGap)maxSubmitGap=t.QuadPart-lastSubmit;
             lastSubmit=t.QuadPart;
         }else lastSubmit=0;
         if(!frames++ && !test && !hidden)ShowWindow(overlay,SW_SHOWNOACTIVATE);
