@@ -91,3 +91,8 @@ add_custom_command(OUTPUT "${texture_header}"
  COMMAND "${FXC}" /nologo /T ps_5_0 /E ps /D LIMIT=1 /Vn byte_light /Fh "${texture_header}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/texture.hlsl"
  DEPENDS shaders/texture.hlsl VERBATIM)
 target_sources(LumaLive PRIVATE "${texture_header}")
+set(tile_header "${CMAKE_CURRENT_BINARY_DIR}/tiles.h")
+add_custom_command(OUTPUT "${tile_header}"
+ COMMAND "${FXC}" /nologo /T cs_5_0 /E main /D LIMIT=1 /Vn tile_code /Fh "${tile_header}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/tiles.hlsl"
+ DEPENDS shaders/tiles.hlsl VERBATIM)
+target_sources(LumaLive PRIVATE "${tile_header}")

@@ -26,6 +26,7 @@
 #include "live_adaptive.h"
 #include "live_fine.h"
 #include "texture.h"
+#include "tiles.h"
 #include "live_history.h"
 #include "live_bounds.h"
 #include "live_resolve.h"
@@ -309,6 +310,8 @@ struct Live {
         if(overlay) DestroyWindow(overlay);
     }
     bool light=false;
+    ComPtr<ID3D11ComputeShader> tiles;
+    ComPtr<ID3D11UnorderedAccessView> tileTarget;
     void start(HWND window,Filter filter,bool probe=false,bool legacy=false,bool unlimited=false){
         bool small=filter==Filter::Preview;
         game=window;
@@ -341,11 +344,24 @@ struct Live {
         desc.BufferCount=2;desc.OutputWindow=overlay;desc.Windowed=TRUE;
         desc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_DISCARD;
         desc.Flags=DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+        bool tiled = !legacy && filter==Filter::Light && ow*2==content.Width*3 &&
+                     oh*2==content.Height*3 && ow%24==0 && oh%24==0;
+        if(tiled){
+            desc.BufferDesc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
+            desc.BufferUsage|=DXGI_USAGE_UNORDERED_ACCESS;
+        }
         auto create=[&]{
             return D3D11CreateDeviceAndSwapChain(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                 nullptr,0,D3D11_SDK_VERSION,&desc,&chain,&device,nullptr,&ctx);
         };
-        if(legacy || FAILED(create())){
+        HRESULT createdChain=legacy ? E_FAIL : create();
+        if(tiled && FAILED(createdChain)){
+            tiled=false;
+            desc.BufferDesc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
+            desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;
+            createdChain=create();
+        }
+        if(FAILED(createdChain)){
             desc.SwapEffect=DXGI_SWAP_EFFECT_DISCARD;
             desc.Flags=0;
             check(create());
@@ -386,6 +402,10 @@ struct Live {
         D3D11_SUBRESOURCE_DATA initial{constants,0,0};
         check(device->CreateBuffer(&cb,&initial,&region));
         ctx->PSSetConstantBuffers(0,1,region.GetAddressOf());
+        if(tiled && SUCCEEDED(device->CreateUnorderedAccessView(back.Get(),nullptr,&tileTarget))){
+            device->CreateComputeShader(tile_code,sizeof(tile_code),nullptr,&tiles);
+        }
+        printf("tile dispatch %d\n",int(tiles!=nullptr));
         if(ow==content.Width && oh==content.Height)
             check(device->CreatePixelShader(byte_sharp,sizeof(byte_sharp),nullptr,&ps));
         else if((filter==Filter::History || filter==Filter::Fine || filter==Filter::Light) && ow>content.Width){
@@ -501,7 +521,18 @@ struct Live {
             ctx->PSSetShaderResources(0,1,planes[3].GetAddressOf());
             ++reused;
         }else if(temporal)ctx->PSSetShader(ps.Get(),nullptr,0);
-        ctx->Draw(3,0);
+        if(tiles){
+            ctx->OMSetRenderTargets(0,nullptr,nullptr);
+            ctx->CSSetShader(tiles.Get(),nullptr,0);
+            ctx->CSSetConstantBuffers(0,1,region.GetAddressOf());
+            ctx->CSSetShaderResources(0,1,&view);
+            ctx->CSSetUnorderedAccessViews(0,1,tileTarget.GetAddressOf(),nullptr);
+            ctx->Dispatch(outputW/24,outputH/24,1);
+            ID3D11UnorderedAccessView* emptyTarget=nullptr;
+            ID3D11ShaderResourceView* emptySource=nullptr;
+            ctx->CSSetUnorderedAccessViews(0,1,&emptyTarget,nullptr);
+            ctx->CSSetShaderResources(0,1,&emptySource);
+        }else ctx->Draw(3,0);
         if(temporal){
             historyAt=drawAt;
             ctx->OMSetRenderTargets(0,nullptr,nullptr);
@@ -523,7 +554,7 @@ struct Live {
             D3D11_MAPPED_SUBRESOURCE mapped{};
             check(ctx->Map(read.Get(),0,D3D11_MAP_READ,0,&mapped));
             auto rgb=static_cast<BYTE*>(mapped.pData);
-            if(rgb[0]==165 && rgb[2]==25){
+            if(rgb[0]==(d.Format==DXGI_FORMAT_R8G8B8A8_UNORM?25:165) && rgb[2]==(d.Format==DXGI_FORMAT_R8G8B8A8_UNORM?165:25)){
                 if(first<0)first=rgb[1];
                 last=rgb[1];
             }
