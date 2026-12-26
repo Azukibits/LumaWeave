@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(LumaWeave VERSION 0.2.1 LANGUAGES CXX)
+project(LumaWeave VERSION 0.3.0 LANGUAGES CXX)
 find_program(DXC dxc REQUIRED)
 set(shader "${CMAKE_CURRENT_BINARY_DIR}/pattern.dxil")
 add_custom_command(OUTPUT "${shader}"

@@ -1,4 +1,10 @@
-# 织光 Live 0.1
+# 织光 Live 0.3.0 RC2
+
+当前版本对应标签 v0.3.0-rc.2，稳定版为 v0.2.1。入口见 live/main.cpp，分块路径见 shaders/tiles.hlsl，像素着色器回退路径见 shaders/texture.hlsl。
+
+运行 python tests/check_rc2.py 复核历史测量表。下一步验证游戏中的输入延迟、跨屏、传送与色彩表现。
+
+## 历史记录
 
 正式版默认人物细节和跟随输入。继续研究细线方向误差和高负载帧间隔。
 

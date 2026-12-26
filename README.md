@@ -10,9 +10,9 @@
 
 附件包括论文、离屏与窗口配对数据、程序和校验值。开启监控且本地 A:\codex\Records 可写时会追加 trial337.csv。
 
-## 稳定版资料
+[离屏数据](benchmarks/rc2/offscreen.csv) · [窗口数据](benchmarks/rc2/window.csv) · [更新记录](CHANGELOG.md)
 
-# LumaWeave 织光
+## 稳定版资料
 
 [下载织光 Live 0.2.1](https://github.com/Azukibits/LumaWeave/releases/download/v0.2.1/LumaLive.exe) · [使用说明](live/使用说明.txt) · [技术论文](docs/PAPER.md)
 
