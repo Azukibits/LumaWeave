@@ -51,7 +51,12 @@ struct Panel {
     RECT pending{};
     unsigned retries=0;
     ULONGLONG retryStart=0;
+    FrameStats sessionStats;
+    void collectStats(){
+        if(live)sessionStats.merge(live->snapshot());
+    }
     void deferResize(){
+        collectStats();
         if(live && live->frames && !live->displayChanged()){
             live->retire(true);
             if(live->hud)live->hud->draw(L"Loading ...");
@@ -99,8 +104,7 @@ struct Panel {
     static bool gameLike(const Candidate& c){
         wchar_t type[128]{};
         GetClassNameW(c.handle,type,128);
-        return c.name==L"鸣潮" || c.name==L"Wuthering Waves" ||
-            !wcscmp(type,L"UnrealWindow") || !wcscmp(type,L"UnityWndClass") ||
+        return !wcscmp(type,L"UnrealWindow") || !wcscmp(type,L"UnityWndClass") ||
             !wcscmp(type,L"Valve001") || !wcscmp(type,L"SDL_app") || !wcscmp(type,L"GLFW30");
     }
     void refresh(){
@@ -198,6 +202,12 @@ struct Panel {
             SetWindowText(details,L"部分快捷键已被占用，可用界面操作。Alt + Tab 切回这里可停止。");
     }
     void stop(const wchar_t* reason){
+        collectStats();
+        if(!wcscmp(reason,L"已停止")){
+            wchar_t info[160]{};
+            sessionStats.describe(info);
+            SetWindowText(details,info);
+        }
         live.reset();previous.reset();selected={};
         CancelWaitableTimer(timer);
         SetWindowText(startButton,L"启动并切回游戏");
@@ -209,6 +219,7 @@ struct Panel {
         DWORD pid{};GetWindowThreadProcessId(c.handle,&pid);
         if(!pid||pid!=c.pid||pid==GetCurrentProcessId()) {refresh();return;}
         EnableWindow(startButton,TRUE);
+        sessionStats={};
         selected=c;filter=outputMode;
         pauses=resizes=burst=0;resumeAt=0;
         lostFocus=unstable=0;retries=0;
@@ -243,6 +254,7 @@ struct Panel {
                     SetWindowText(details,L"请检查鼠标是否点到原窗口外，或其他程序是否抢占焦点。");
                     return;
                 }
+                collectStats();
                 live.reset();previous.reset();pauses++;
                 wchar_t note[128];
                 swprintf(note,128,L"暂停  ·  失焦 %u 次，尺寸重建 %u 次",pauses,resizes);
@@ -460,7 +472,7 @@ int run(bool test){
     RECT r{0,0,p.px(752),p.px(452)};
     DWORD style=WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX;
     AdjustWindowRectExForDpi(&r,style,FALSE,0,p.dpi);
-    HWND h=CreateWindow(wc.lpszClassName,L"织光 Live · 画质实验版",style,CW_USEDEFAULT,CW_USEDEFAULT,
+    HWND h=CreateWindow(wc.lpszClassName,L"织光 Live · 0.3.0 RC3",style,CW_USEDEFAULT,CW_USEDEFAULT,
         r.right-r.left,r.bottom-r.top,nullptr,nullptr,wc.hInstance,&p);
     if(!h)return 1;
     BOOL dark=TRUE;

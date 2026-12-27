@@ -110,7 +110,37 @@ struct Arrival final:ArrivalHandler {
         SetEvent(ready);return S_OK;
     }
 };
+struct FrameStats {
+    LONGLONG capture=0,submit=0,wait=0;
+    unsigned busy=0,occluded=0,slow=0,count=0;
+    void record(LONGLONG gap,LONGLONG freq){
+        ++count;
+        if(gap*50>freq)++slow;
+    }
+    void merge(const FrameStats& part){
+        capture=std::max(capture,part.capture);
+        submit=std::max(submit,part.submit);
+        wait=std::max(wait,part.wait);
+        slow+=part.slow;count+=part.count;
+        busy+=part.busy;
+        occluded+=part.occluded;
+    }
+    void describe(wchar_t (&line)[160])const{
+        LARGE_INTEGER freq{};QueryPerformanceFrequency(&freq);
+        double ms=1000.0/freq.QuadPart;
+        swprintf(line,160,L"峰值  通知 %.1f ms   提交 %.1f ms   等槽 %.1f ms\n提交间隔 >20 ms  %u/%u    忙 %u    遮挡 %u",
+                 capture*ms,submit*ms,wait*ms,slow,count,busy,occluded);
+    }
+};
 struct Live {
+    FrameStats stats;
+    LARGE_INTEGER waitStart{};
+    FrameStats snapshot()const{
+        auto result=stats;
+        if(arrival)result.capture=std::max(result.capture,arrival->maxGap.load());
+        result.submit=std::max(result.submit,maxSubmitGap);
+        return result;
+    }
     ComPtr<Arrival> arrival;
     EventRegistrationToken token{};
     bool empty=false;
@@ -137,7 +167,7 @@ struct Live {
         DWORD state=WaitForSingleObject(slot,0);
         if(state==WAIT_FAILED)throw HRESULT_FROM_WIN32(GetLastError());
         if(state==WAIT_TIMEOUT){
-            if(!waitingSlot)++slotWaits;
+            if(!waitingSlot){++slotWaits;QueryPerformanceCounter(&waitStart);}
             waitingSlot=true;
             return false;
         }
@@ -242,7 +272,12 @@ struct Live {
         if(!hud || now-hud->since>=1000){
             LARGE_INTEGER freq{};QueryPerformanceFrequency(&freq);
             auto ms=[&](LONGLONG ticks){return int((ticks*1000+freq.QuadPart/2)/freq.QuadPart);};
-            if(arrival)capGap=ms(arrival->maxGap.exchange(0));
+            if(arrival){
+                auto gap=arrival->maxGap.exchange(0);
+                stats.capture=std::max(stats.capture,gap);
+                capGap=ms(gap);
+            }
+            stats.submit=std::max(stats.submit,maxSubmitGap);
             outGap=ms(maxSubmitGap);maxSubmitGap=0;
         }
         if(!hud)hud=std::make_unique<Hud>();
@@ -440,6 +475,11 @@ struct Live {
     bool tick(bool test=false,double* age=nullptr,bool hidden=false){
         empty=false;
         if(!canPull())return true;
+        if(waitStart.QuadPart){
+            LARGE_INTEGER t{};QueryPerformanceCounter(&t);
+            stats.wait=std::max(stats.wait,t.QuadPart-waitStart.QuadPart);
+            waitStart.QuadPart=0;
+        }
         if(arrival)ResetEvent(arrival->ready);
         auto stamp=age?arrival->notified.load():0;
         ComPtr<IDirect3D11CaptureFrame> frame;
@@ -513,7 +553,7 @@ struct Live {
             ctx->CSSetConstantBuffers(0,1,region.GetAddressOf());
             ctx->CSSetShaderResources(0,1,&view);
             ctx->CSSetUnorderedAccessViews(0,1,tileTarget.GetAddressOf(),nullptr);
-            ctx->Dispatch(outputW/24,outputH/24,1);
+            ctx->Dispatch(outputW/12,outputH/24,1);
             ID3D11UnorderedAccessView* emptyTarget=nullptr;
             ID3D11ShaderResourceView* emptySource=nullptr;
             ctx->CSSetUnorderedAccessViews(0,1,&emptyTarget,nullptr);
@@ -560,13 +600,22 @@ struct Live {
         pendingDraw=true;
         hasSlot=false;
         HRESULT hr=chain->Present(0,DXGI_PRESENT_DO_NOT_WAIT);
-        if(hr==DXGI_STATUS_OCCLUDED || hr==DXGI_ERROR_WAS_STILL_DRAWING){ctx->Flush();return true;}
+        if(hr==DXGI_STATUS_OCCLUDED || hr==DXGI_ERROR_WAS_STILL_DRAWING){
+            if(hr==DXGI_STATUS_OCCLUDED)++stats.occluded;
+            else ++stats.busy;
+            ctx->Flush();return true;
+        }
         check(hr);
-        if(hud){
+        {
             LARGE_INTEGER t{};QueryPerformanceCounter(&t);
-            if(lastSubmit && t.QuadPart-lastSubmit>maxSubmitGap)maxSubmitGap=t.QuadPart-lastSubmit;
+            if(lastSubmit){
+                static const auto freq=[](){LARGE_INTEGER f{};QueryPerformanceFrequency(&f);return f.QuadPart;}();
+                auto gap=t.QuadPart-lastSubmit;
+                stats.record(gap,freq);
+                maxSubmitGap=std::max(maxSubmitGap,gap);
+            }
             lastSubmit=t.QuadPart;
-        }else lastSubmit=0;
+        }
         if(!frames++ && !test && !hidden)ShowWindow(overlay,SW_SHOWNOACTIVATE);
         return true;
     }
@@ -666,6 +715,10 @@ int testLive(Filter filter,int width,bool move,bool framed,bool pacing,bool prob
         CloseHandle(timer);
         printf("paints=%d notifications=%d submitted=%d seconds=%.4f fps=%.2f waits=%d\n",
             paints,live->arrival->signals.load(),live->frames,duration,live->frames/duration,live->slotWaits);
+        auto stats=live->snapshot();
+        if(!stats.capture || !stats.submit || stats.count+1!=unsigned(live->frames))return 21;
+        printf("peak ticks capture=%lld submit=%lld wait=%lld busy=%u occluded=%u\n",
+               stats.capture,stats.submit,stats.wait,stats.busy,stats.occluded);
         if(!gaps.empty()){
             std::sort(gaps.begin(),gaps.end());std::sort(costs.begin(),costs.end());
             auto i=gaps.size()*99/100;
@@ -752,10 +805,17 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int){
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     bool framed=wcscmp(args,L"--test-borderless")==0;
     auto is=[&](const wchar_t* key){return wcscmp(args,key)==0;};
-    Filter filter=(is(L"--test-light") || is(L"--test-light-4k"))?Filter::Light:is(L"--test-fast")?Filter::Fast:is(L"--test-classic")?Filter::Cubic:
+    Filter filter=(is(L"--test-light-pacing") || is(L"--test-light") || is(L"--test-light-4k"))?Filter::Light:is(L"--test-fast")?Filter::Fast:is(L"--test-classic")?Filter::Cubic:
         is(L"--test-boost")?Filter::Boost:(is(L"--test-fine") || is(L"--test-fine-4k") || is(L"--test-default-interval") || is(L"--test-uncapped") || is(L"--test-blt") || is(L"--test-pacing"))?Filter::Fine:(is(L"--test-history") || is(L"--test-history-fast"))?Filter::History:is(L"--test")?Filter::Preview:Filter::Adaptive;
     // diagnostic-only addition: --test-light-4k / --test-fine-4k let the Light/Fine
     // paths be exercised at native 3840x2160; no existing flag's behavior changes.
+    if(is(L"--test-stats")){
+        FrameStats total{45,22,11,2,0};
+        total.record(20,1000);total.record(21,1000);total.merge({12,44,6,1,3,1,2});
+        wchar_t info[160]{};total.describe(info);
+        return total.count==4 && total.slow==2 && total.capture==45 && total.submit==44 && total.wait==11 &&
+               total.busy==3 && total.occluded==3 && wcschr(info,L'\n') ? 0:19;
+    }
     bool move=is(L"--test-move");
     int width=(is(L"--test-4k") || is(L"--test-light-4k") || is(L"--test-fine-4k"))?3840:move || is(L"--test-full") || is(L"--test")?320:2560;
     bool test=is(L"--test-flip") || framed || move || filter!=Filter::Adaptive || is(L"--test-full") || is(L"--test-2k") || is(L"--test-4k");
@@ -802,7 +862,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int){
             printf("transparent=%d ink=%d\n",hud.transparent,hud.ink);
             return hud.transparent>0 && hud.ink>0 && wcsstr(label,L"60 FPS") && wcsstr(label,L"CAP 100") && wcsstr(label,L"Q 2") && wcsstr(label,L"17/29 ms") && hud.sensors.cpu>=0 && bounds.right==2548 && bounds.top==12?0:6;
         }
-        int code=test?testLive(filter,width,move,framed,is(L"--test-pacing"),is(L"--test-flip"),is(L"--test-blt"),is(L"--test-history-fast") || is(L"--test-uncapped") || is(L"--test-default-interval"),is(L"--test-default-interval")):run(wcscmp(args,L"--test-ui")==0);
+        int code=test?testLive(filter,width,move,framed,is(L"--test-pacing"),is(L"--test-flip"),is(L"--test-blt"),is(L"--test-light-pacing") || is(L"--test-history-fast") || is(L"--test-uncapped") || is(L"--test-default-interval"),is(L"--test-default-interval")):run(wcscmp(args,L"--test-ui")==0);
         RoUninitialize();
         return code;
     }catch(HRESULT hr){
