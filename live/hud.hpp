@@ -1,4 +1,5 @@
 #pragma once
+#include "outline.hpp"
 #include <atomic>
 #include <thread>
 
@@ -51,6 +52,7 @@ struct Hud {
     HWND window{};
     HFONT font{};
     ULONGLONG since=0;
+    const wchar_t* path=L"LW";
     int count=0,captured=0,waits=0;
     ~Hud(){if(window)DestroyWindow(window);DeleteObject(font);}
     int transparent=0,ink=0;
@@ -73,18 +75,7 @@ struct Hud {
         DrawText(dc,line,-1,&r,DT_SINGLELINE|DT_RIGHT|DT_VCENTER|DT_NOPREFIX);
         GdiFlush();
         // Grayscale glyph coverage becomes premultiplied white with a one-pixel dark outline.
-        std::vector<BYTE> mask(w*h);
-        for(int i=0;i<w*h;i++)mask[i]=BYTE(pixels[i]);
-        transparent=ink=0;
-        for(int y=0;y<h;y++)for(int x=0;x<w;x++){
-            int i=y*w+x;
-            unsigned v=mask[i],alpha=v;
-            for(int dy=std::max(0,y-1);dy<=std::min(h-1,y+1);dy++)
-                for(int dx=std::max(0,x-1);dx<=std::min(w-1,x+1);dx++)
-                    alpha=std::max(alpha,unsigned(mask[dy*w+dx]));
-            pixels[i]=(alpha<<24)|(v*0x010101);
-            transparent+=alpha==0;ink+=v>128;
-        }
+        if(w && h)outline(pixels,w,h,transparent,ink);
         POINT zero{};SIZE dims{w,h};
         BLENDFUNCTION blend{AC_SRC_OVER,0,255,AC_SRC_ALPHA};
         if(!UpdateLayeredWindow(window,nullptr,nullptr,&dims,dc,&zero,0,&blend,ULW_ALPHA))ink=0;
@@ -109,7 +100,7 @@ struct Hud {
         auto value=[](int v,const wchar_t* unit){return v<0?std::wstring(L"--"):std::to_wstring(v)+unit;};
         int fps=int(((frames-count)*1000LL+(now-since)/2)/(now-since));
         int cap=arrivals<0?-1:int(((arrivals-captured)*1000LL+(now-since)/2)/(now-since));
-        auto line=L"CAP "+value(cap,L"")+L"   LW "+value(fps,L" FPS")+L"   Q "+std::to_wstring(queued-waits)+L"   MAX "+value(capGap,L"/")+value(outGap,L" ms")+L"   CPU "+value(sensors.cpu,L"%")+
+        auto line=L"CAP "+value(cap,L"")+L"   "+path+L" "+value(fps,L" FPS")+L"   Q "+std::to_wstring(queued-waits)+L"   MAX "+value(capGap,L"/")+value(outGap,L" ms")+L"   CPU "+value(sensors.cpu,L"%")+
             L"    GPU "+value(sensors.gpu,L"%")+L"    "+value(sensors.watts,L" W")+L"    "+value(sensors.temperature,L" °C")+L"    VRAM "+value(sensors.vram,L" MiB");
         draw(line.c_str());
         if(!hidden)SetWindowPos(window,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW);

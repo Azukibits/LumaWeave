@@ -17,6 +17,7 @@
 #include <windows.graphics.capture.interop.h>
 #include <wrl/client.h>
 #include <algorithm>
+#include <iterator>
 #include <string>
 #include "live_vs.h"
 #include "live_ps.h"
@@ -27,6 +28,18 @@
 #include "live_fine.h"
 #include "texture.h"
 #include "tiles.h"
+#include "edge.h"
+#include "packed.h"
+static bool testOldEdge=false;
+// Only called after the existing exact-scale and 24-pixel tile checks.
+static constexpr bool wholePackedGroups(int width,int height){
+    return width>0 && height>0 && width%8==0 && height%16==0;
+}
+static_assert(wholePackedGroups(3840,2160));
+static_assert(!wholePackedGroups(3840,2136));
+static_assert(!wholePackedGroups(3839,2160));
+#include "reference.h"
+static int testPath=0;
 #include "live_history.h"
 #include "live_bounds.h"
 #include "live_resolve.h"
@@ -113,7 +126,14 @@ struct Arrival final:ArrivalHandler {
 struct FrameStats {
     LONGLONG capture=0,submit=0,wait=0;
     unsigned busy=0,occluded=0,slow=0,count=0;
-    void record(LONGLONG gap,LONGLONG freq){
+    unsigned lateNotice=0,lateSlot=0,pauses=0,merged=0;
+    void record(LONGLONG gap,LONGLONG freq,LONGLONG notice=0,LONGLONG waitSpan=0){
+        // Categories use a common QPC timeline. Leave mixed cases unassigned.
+        if(gap>=freq)++pauses;
+        else if(gap*50>freq){
+            if(notice*5>=gap*4)++lateNotice;
+            else if(waitSpan*5>=gap*4)++lateSlot;
+        }
         ++count;
         if(gap*50>freq)++slow;
     }
@@ -121,6 +141,8 @@ struct FrameStats {
         capture=std::max(capture,part.capture);
         submit=std::max(submit,part.submit);
         wait=std::max(wait,part.wait);
+        lateNotice+=part.lateNotice;lateSlot+=part.lateSlot;
+        pauses+=part.pauses;merged+=part.merged;
         slow+=part.slow;count+=part.count;
         busy+=part.busy;
         occluded+=part.occluded;
@@ -135,6 +157,9 @@ struct FrameStats {
 struct Live {
     FrameStats stats;
     LARGE_INTEGER waitStart{};
+    LONGLONG intervalWait=0;
+    int previousSignals=0;
+    bool interrupted=false;
     FrameStats snapshot()const{
         auto result=stats;
         if(arrival)result.capture=std::max(result.capture,arrival->maxGap.load());
@@ -281,6 +306,7 @@ struct Live {
             outGap=ms(maxSubmitGap);maxSubmitGap=0;
         }
         if(!hud)hud=std::make_unique<Hud>();
+        hud->path=activePath==2?L"EDGE":activePath==1?L"BASE":activePath==0?L"FAST":L"STD";
         hud->show(display,frames,now,false,arrival?arrival->signals.load():-1,slotWaits,capGap,outGap,overlay);
     }
     int reused=0;
@@ -313,7 +339,6 @@ struct Live {
             !GetMonitorInfo(monitor,&info) || !EqualRect(&display,&info.rcMonitor);
     }
     std::unique_ptr<Hud> hud;
-    bool primed=false;
     ULONGLONG mismatch=0;
     void retire(bool keepHud=false){
         releaseMarker();
@@ -332,6 +357,9 @@ struct Live {
     }
     bool light=false;
     ComPtr<ID3D11ComputeShader> tiles;
+    // 0 = original fast tiles, 1 = frozen reference, 2 = directional residual
+    int requestedPath=0,activePath=-1;
+    bool packedEdge=false;
     ComPtr<ID3D11UnorderedAccessView> tileTarget;
     void start(HWND window,Filter filter,bool probe=false,bool legacy=false,bool unlimited=false){
         bool small=filter==Filter::Preview;
@@ -424,7 +452,17 @@ struct Live {
         check(device->CreateBuffer(&cb,&initial,&region));
         ctx->PSSetConstantBuffers(0,1,region.GetAddressOf());
         if(tiled && SUCCEEDED(device->CreateUnorderedAccessView(back.Get(),nullptr,&tileTarget))){
-            device->CreateComputeShader(tile_code,sizeof(tile_code),nullptr,&tiles);
+            if(requestedPath==2){
+                if(!testOldEdge && wholePackedGroups(ow,oh) &&
+                   SUCCEEDED(device->CreateComputeShader(packed_code,sizeof(packed_code),nullptr,&tiles))){
+                    packedEdge=true;
+                    activePath=2;
+                }else if(SUCCEEDED(device->CreateComputeShader(edge_code,sizeof(edge_code),nullptr,&tiles))){
+                    activePath=2;
+                }
+            }
+            if(!tiles && requestedPath && SUCCEEDED(device->CreateComputeShader(reference_code,sizeof(reference_code),nullptr,&tiles)))activePath=1;
+            if(!tiles && SUCCEEDED(device->CreateComputeShader(tile_code,sizeof(tile_code),nullptr,&tiles)))activePath=0;
         }
         printf("tile dispatch %d\n",int(tiles!=nullptr));
         if(ow==content.Width && oh==content.Height)
@@ -478,21 +516,22 @@ struct Live {
         if(waitStart.QuadPart){
             LARGE_INTEGER t{};QueryPerformanceCounter(&t);
             stats.wait=std::max(stats.wait,t.QuadPart-waitStart.QuadPart);
+            intervalWait+=t.QuadPart-waitStart.QuadPart;
             waitStart.QuadPart=0;
         }
         if(arrival)ResetEvent(arrival->ready);
-        auto stamp=age?arrival->notified.load():0;
+        int signals=arrival?arrival->signals.load():0;
+        auto stamp=arrival?arrival->notified.load():0;
         ComPtr<IDirect3D11CaptureFrame> frame;
         check(pool->TryGetNextFrame(&frame));
         empty=!frame;
         if(empty)return true;
         ComPtr<IDirect3D11CaptureFrame> newer;
         check(pool->TryGetNextFrame(&newer));
-        if(newer){closeObject(frame);frame=std::move(newer);}
-        if(!primed){
-            primed=true;
-            closeObject(frame);return true;
-        }
+        bool single=arrival && !interrupted && !newer && signals-previousSignals==1 &&
+                    arrival->signals.load()==signals && arrival->notified.load()==stamp;
+        if(newer){++stats.merged;closeObject(frame);frame=std::move(newer);}
+        // A static source can send just one frame. Validate it like every other frame.
         if(age && stamp){
             LARGE_INTEGER q{},freq{};QueryPerformanceCounter(&q);QueryPerformanceFrequency(&freq);
             *age=(q.QuadPart-stamp)*1000.0/freq.QuadPart;
@@ -553,7 +592,10 @@ struct Live {
             ctx->CSSetConstantBuffers(0,1,region.GetAddressOf());
             ctx->CSSetShaderResources(0,1,&view);
             ctx->CSSetUnorderedAccessViews(0,1,tileTarget.GetAddressOf(),nullptr);
-            ctx->Dispatch(outputW/12,outputH/24,1);
+            if(packedEdge)ctx->Dispatch(outputW/8,outputH/16,1);
+            else if(activePath==2)ctx->Dispatch(outputW/4,outputH/8,1);
+            else if(activePath==1)ctx->Dispatch(outputW/24,outputH/24,1);
+            else ctx->Dispatch(outputW/12,outputH/24,1);
             ID3D11UnorderedAccessView* emptyTarget=nullptr;
             ID3D11ShaderResourceView* emptySource=nullptr;
             ctx->CSSetUnorderedAccessViews(0,1,&emptyTarget,nullptr);
@@ -601,6 +643,7 @@ struct Live {
         hasSlot=false;
         HRESULT hr=chain->Present(0,DXGI_PRESENT_DO_NOT_WAIT);
         if(hr==DXGI_STATUS_OCCLUDED || hr==DXGI_ERROR_WAS_STILL_DRAWING){
+            interrupted=true;
             if(hr==DXGI_STATUS_OCCLUDED)++stats.occluded;
             else ++stats.busy;
             ctx->Flush();return true;
@@ -611,17 +654,21 @@ struct Live {
             if(lastSubmit){
                 static const auto freq=[](){LARGE_INTEGER f{};QueryPerformanceFrequency(&f);return f.QuadPart;}();
                 auto gap=t.QuadPart-lastSubmit;
-                stats.record(gap,freq);
+                auto notice=single && stamp>lastSubmit ? stamp-lastSubmit : 0;
+                stats.record(gap,freq,notice,intervalWait);
                 maxSubmitGap=std::max(maxSubmitGap,gap);
             }
             lastSubmit=t.QuadPart;
+            previousSignals=signals;
+            interrupted=false;
+            intervalWait=0;
         }
         if(!frames++ && !test && !hidden)ShowWindow(overlay,SW_SHOWNOACTIVATE);
         return true;
     }
 };
 
-int testLive(Filter filter,int width,bool move,bool framed,bool pacing,bool probe,bool legacy,bool uncapped,bool baseline){
+int testLive(Filter filter,int width,bool move,bool framed,bool pacing,bool probe,bool legacy,bool uncapped,bool baseline,bool still){
     DWORD style=framed?WS_OVERLAPPEDWINDOW:WS_POPUP;
     RECT outer{0,0,width,width*9/16};
     AdjustWindowRectExForDpi(&outer,style,FALSE,WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,GetDpiForSystem());
@@ -654,8 +701,30 @@ int testLive(Filter filter,int width,bool move,bool framed,bool pacing,bool prob
             live.frames>=10 && live.samples && live.first>=0 && live.last>live.first;
     };
     auto live=std::make_unique<Live>();
+    if(still)UpdateWindow(src);
     paint(0);
+    if(still)DwmFlush();
+    live->requestedPath=testPath;
     live->start(src,filter,probe,legacy,uncapped && !baseline);
+    printf("requested %d actual %d\n",testPath,live->activePath);
+    printf("packed_edge %d\n",int(live->packedEdge));
+    if(testPath && width==2560 && live->activePath!=testPath)return 31;
+    if(width==2560 && live->packedEdge!=(testPath==2 && !testOldEdge))return 32;
+    if(width==3840 && (live->packedEdge || live->activePath!=-1))return 33;
+    if(still){
+        // The input was painted exactly once. A static window need not signal again.
+        const auto start=GetTickCount64();
+        while(!live->frames && GetTickCount64()-start<2000){
+            MSG m;
+            while(PeekMessage(&m,nullptr,0,0,PM_REMOVE))DispatchMessage(&m);
+            if(!live->tick(true,nullptr,true))break;
+            if(!live->frames)Sleep(10);
+        }
+        const bool pass=live->frames>0 && live->first==75;
+        printf("static frame=%d green=%d\n",live->frames,live->first);
+        live.reset();DestroyWindow(src);
+        return pass?0:34;
+    }
     if(probe){
         RECT box{};GetWindowRect(live->overlay,&box);
         POINT pt{box.left+32,box.top+32};
@@ -719,6 +788,8 @@ int testLive(Filter filter,int width,bool move,bool framed,bool pacing,bool prob
         if(!stats.capture || !stats.submit || stats.count+1!=unsigned(live->frames))return 21;
         printf("peak ticks capture=%lld submit=%lld wait=%lld busy=%u occluded=%u\n",
                stats.capture,stats.submit,stats.wait,stats.busy,stats.occluded);
+        printf("slow %u notice %u slot %u pause %u merged %u\n",stats.slow,stats.lateNotice,
+            stats.lateSlot,stats.pauses,stats.merged);
         if(!gaps.empty()){
             std::sort(gaps.begin(),gaps.end());std::sort(costs.begin(),costs.end());
             auto i=gaps.size()*99/100;
@@ -805,11 +876,23 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int){
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     bool framed=wcscmp(args,L"--test-borderless")==0;
     auto is=[&](const wchar_t* key){return wcscmp(args,key)==0;};
-    Filter filter=(is(L"--test-light-pacing") || is(L"--test-light") || is(L"--test-light-4k"))?Filter::Light:is(L"--test-fast")?Filter::Fast:is(L"--test-classic")?Filter::Cubic:
+    if(is(L"--test-edge")||is(L"--test-edge-pacing")||is(L"--test-edge-4k"))testPath=2;
+    if(is(L"--test-edge-old")){testOldEdge=true;testPath=2;}
+    const bool still=is(L"--test-static");
+    if(still)testPath=2;
+    if(is(L"--test-base"))testPath=1;
+    if(is(L"--test-edge-pacing"))args=const_cast<wchar_t*>(L"--test-light-pacing");
+    if(is(L"--test-edge-4k"))args=const_cast<wchar_t*>(L"--test-light-4k");
+    Filter filter=(testPath || is(L"--test-light-pacing") || is(L"--test-light") || is(L"--test-light-4k"))?Filter::Light:is(L"--test-fast")?Filter::Fast:is(L"--test-classic")?Filter::Cubic:
         is(L"--test-boost")?Filter::Boost:(is(L"--test-fine") || is(L"--test-fine-4k") || is(L"--test-default-interval") || is(L"--test-uncapped") || is(L"--test-blt") || is(L"--test-pacing"))?Filter::Fine:(is(L"--test-history") || is(L"--test-history-fast"))?Filter::History:is(L"--test")?Filter::Preview:Filter::Adaptive;
     // diagnostic-only addition: --test-light-4k / --test-fine-4k let the Light/Fine
     // paths be exercised at native 3840x2160; no existing flag's behavior changes.
     if(is(L"--test-stats")){
+        FrameStats x,y;
+        x.record(20,1000,20);x.record(25,1000,20);x.record(1000,1000,980);
+        y.record(25,1000,2,21);y.record(25,1000,12,12);y.merged=3;x.merge(y);
+        if(x.count!=5 || x.slow!=4 || x.pauses!=1 || x.lateNotice!=1 ||
+           x.lateSlot!=1 || x.merged!=3)return 22;
         FrameStats total{45,22,11,2,0};
         total.record(20,1000);total.record(21,1000);total.merge({12,44,6,1,3,1,2});
         wchar_t info[160]{};total.describe(info);
@@ -862,7 +945,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int){
             printf("transparent=%d ink=%d\n",hud.transparent,hud.ink);
             return hud.transparent>0 && hud.ink>0 && wcsstr(label,L"60 FPS") && wcsstr(label,L"CAP 100") && wcsstr(label,L"Q 2") && wcsstr(label,L"17/29 ms") && hud.sensors.cpu>=0 && bounds.right==2548 && bounds.top==12?0:6;
         }
-        int code=test?testLive(filter,width,move,framed,is(L"--test-pacing"),is(L"--test-flip"),is(L"--test-blt"),is(L"--test-light-pacing") || is(L"--test-history-fast") || is(L"--test-uncapped") || is(L"--test-default-interval"),is(L"--test-default-interval")):run(wcscmp(args,L"--test-ui")==0);
+        int code=test?testLive(filter,width,move,framed,is(L"--test-pacing"),is(L"--test-flip"),is(L"--test-blt"),is(L"--test-light-pacing") || is(L"--test-history-fast") || is(L"--test-uncapped") || is(L"--test-default-interval"),is(L"--test-default-interval"),still):run(wcscmp(args,L"--test-ui")==0);
         RoUninitialize();
         return code;
     }catch(HRESULT hr){

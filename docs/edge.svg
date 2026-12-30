@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 466" width="860" height="466" role="img" aria-labelledby="title desc">
+<title id="title">EDGE 单次调度耗时降幅</title>
+<desc id="desc">每类十二个输入，显示配对降幅中位数与十二类同时校正的区间。拼接细节下降 9.71%，阈值附近噪声色块下降 2.88%。</desc>
+<rect width="860" height="466" rx="14" fill="#101e2b"/>
+<g font-family="Segoe UI,Microsoft YaHei,sans-serif" fill="#f1f7fb">
+<text x="28" y="40" font-size="23" font-weight="600">EDGE 单次调度耗时降幅</text>
+<text x="28" y="68" font-size="15" fill="#b3c8da">合成纹理 · 1440p → 4K · 每类 12 对输入 · RTX 4070 SUPER</text>
+<path d="M202 93V391" stroke="#354858"/><text x="202" y="412" text-anchor="middle" font-size="14" fill="#b3c8da">0%</text>
+<path d="M290 93V391" stroke="#354858"/><text x="290" y="412" text-anchor="middle" font-size="14" fill="#b3c8da">2%</text>
+<path d="M378 93V391" stroke="#354858"/><text x="378" y="412" text-anchor="middle" font-size="14" fill="#b3c8da">4%</text>
+<path d="M466 93V391" stroke="#354858"/><text x="466" y="412" text-anchor="middle" font-size="14" fill="#b3c8da">6%</text>
+<path d="M554 93V391" stroke="#354858"/><text x="554" y="412" text-anchor="middle" font-size="14" fill="#b3c8da">8%</text>
+<path d="M642 93V391" stroke="#354858"/><text x="642" y="412" text-anchor="middle" font-size="14" fill="#b3c8da">10%</text>
+<path d="M730 93V391" stroke="#354858"/><text x="730" y="412" text-anchor="middle" font-size="14" fill="#b3c8da">12%</text>
+<text x="28" y="120" font-size="16">随机纹理</text>
+<rect x="202" y="105" width="271.37" height="20" rx="3" fill="#38b5aa"/>
+<path d="M469.31 115H479.21 M469.31 109v12 M479.21 109v12" stroke="#fff1bc" stroke-width="2"/>
+<text x="825" y="121" text-anchor="end" font-size="18" font-weight="600">6.17%</text>
+<text x="28" y="162" font-size="16">平坦背景与局部细节</text>
+<rect x="202" y="147" width="130.18" height="20" rx="3" fill="#38b5aa"/>
+<path d="M327.20 157H332.95 M327.20 151v12 M332.95 151v12" stroke="#fff1bc" stroke-width="2"/>
+<text x="825" y="163" text-anchor="end" font-size="18" font-weight="600">2.96%</text>
+<text x="28" y="204" font-size="16">拼接细节</text>
+<rect x="202" y="189" width="427.42" height="20" rx="3" fill="#38b5aa"/>
+<path d="M600.27 199H639.71 M600.27 193v12 M639.71 193v12" stroke="#fff1bc" stroke-width="2"/>
+<text x="825" y="205" text-anchor="end" font-size="18" font-weight="600">9.71%</text>
+<text x="28" y="246" font-size="16">灰度弯边</text>
+<rect x="202" y="231" width="227.31" height="20" rx="3" fill="#38b5aa"/>
+<path d="M428.47 241H432.73 M428.47 235v12 M432.73 235v12" stroke="#fff1bc" stroke-width="2"/>
+<text x="825" y="247" text-anchor="end" font-size="18" font-weight="600">5.17%</text>
+<text x="28" y="288" font-size="16">彩色渐变与细线</text>
+<rect x="202" y="273" width="352.67" height="20" rx="3" fill="#38b5aa"/>
+<path d="M521.99 283H671.93 M521.99 277v12 M671.93 277v12" stroke="#fff1bc" stroke-width="2"/>
+<text x="825" y="289" text-anchor="end" font-size="18" font-weight="600">8.02%</text>
+<text x="28" y="330" font-size="16">阈值附近噪声色块</text>
+<rect x="202" y="315" width="126.76" height="20" rx="3" fill="#38b5aa"/>
+<path d="M284.57 325H377.94 M284.57 319v12 M377.94 319v12" stroke="#fff1bc" stroke-width="2"/>
+<text x="825" y="331" text-anchor="end" font-size="18" font-weight="600">2.88%</text>
+<text x="28" y="372" font-size="16">带噪曲线</text>
+<rect x="202" y="357" width="273.85" height="20" rx="3" fill="#38b5aa"/>
+<path d="M472.14 367H479.34 M472.14 361v12 M479.34 361v12" stroke="#fff1bc" stroke-width="2"/>
+<text x="825" y="373" text-anchor="end" font-size="18" font-weight="600">6.22%</text>
+<text x="28" y="447" fill="#b3c8da" font-size="14">绿色条为配对降幅中位数，浅色线为 12 类校正区间。未列出 5 类压力输入。此图不表示帧率增长。</text>
+</g></svg>

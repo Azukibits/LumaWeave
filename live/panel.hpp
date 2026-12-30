@@ -19,9 +19,14 @@ struct Panel {
     bool waiting=false,uncapped=true;
     int selectedRate()const{
         constexpr int rates[]{0,60,48,30};
-        return rates[SendMessage(cap,CB_GETCURSEL,0,0)];
+        const auto index=SendMessage(cap,CB_GETCURSEL,0,0);
+        return index>=0 && size_t(index)<std::size(rates)?rates[index]:rates[0];
     }
-    Filter chosen()const{auto i=SendMessage(mode,CB_GETCURSEL,0,0);return i==2?Filter::Light:i==1?Filter::History:Filter::Fine;}
+    int selectedPath()const{
+        auto index=SendMessage(mode,CB_GETCURSEL,0,0);
+        return index==4?2:index==3?1:0;
+    }
+    Filter chosen()const{auto i=SendMessage(mode,CB_GETCURSEL,0,0);return i>=2?Filter::Light:i==1?Filter::History:Filter::Fine;}
     void schedule(){
         auto now=Clock::now();
         next+=period;
@@ -119,7 +124,8 @@ struct Panel {
         }
         if(!pinned)manual={};
         int old=int(SendMessage(list,CB_GETCURSEL,0,0));
-        bool changed=old<0?pick>=0:pick<0 || choices[old].handle!=found[pick].handle;
+        const bool valid=old>=0 && size_t(old)<choices.size();
+        bool changed=!valid?pick>=0:pick<0 || choices[old].handle!=found[pick].handle;
         if(found!=choices){
             choices=std::move(found);
             SendMessage(list,WM_SETREDRAW,FALSE,0);
@@ -181,10 +187,12 @@ struct Panel {
         control(L"STATIC",L"画质模式",0,28,171,180,22);
         control(L"STATIC",L"输出帧率",0,346,171,180,22);
         DWORD combo=CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_TABSTOP;
-        mode=control(L"COMBOBOX",L"",3,28,196,308,112,combo);
+        mode=control(L"COMBOBOX",L"",3,28,196,308,210,combo);
         SendMessage(mode,CB_ADDSTRING,0,LPARAM(L"人物细节 · 动态轮廓"));
         SendMessage(mode,CB_ADDSTRING,0,LPARAM(L"5C 时域重建（测试）"));
-        SendMessage(mode,CB_ADDSTRING,0,LPARAM(L"纹理重建 · 1.5×（测试）"));
+        SendMessage(mode,CB_ADDSTRING,0,LPARAM(L"轻量纹理 · FAST（推荐）"));
+        SendMessage(mode,CB_ADDSTRING,0,LPARAM(L"基础重建 · 1.5×  BASE"));
+        SendMessage(mode,CB_ADDSTRING,0,LPARAM(L"边缘重建 · EDGE（高负载）"));
         SendMessage(mode,CB_SETCURSEL,2,0);
         cap=control(L"COMBOBOX",L"",9,346,196,182,174,combo);
         for(auto label:{L"跟随输入 · 不限帧",L"输出上限 60 FPS",L"输出上限 48 FPS",L"输出上限 30 FPS"})
@@ -192,10 +200,10 @@ struct Panel {
         SendMessage(cap,CB_SETCURSEL,0,0);
         control(L"BUTTON",L"右上角性能监测  ·  关",8,316,29,212,36,BS_OWNERDRAW|WS_TABSTOP);
         status=control(L"STATIC",L"",4,28,251,500,30,SS_NOPREFIX);
-        details=control(L"STATIC",L"游戏内请选择窗口模式。启动后自动隐藏标题栏，停止后恢复原窗口。",5,28,287,500,44,SS_NOPREFIX);
+        details=control(L"STATIC",L"窗口模式，建议 2560 × 1440 输入、4K 输出。\n默认使用 FAST，不限帧。显卡满载时请保持此模式。",5,28,287,500,44,SS_NOPREFIX);
         startButton=control(L"BUTTON",L"启动并切回游戏",6,28,339,342,48,BS_OWNERDRAW|WS_TABSTOP);
         control(L"BUTTON",L"退出",7,382,339,146,48,BS_OWNERDRAW|WS_TABSTOP);
-        control(L"STATIC",L"切出游戏时自动暂停，切回后继续。",0,28,408,507,35);
+        control(L"STATIC",L"切出时暂停。按 Ctrl + Alt + F7 查看实际生效的模式。",0,28,408,507,35);
         refresh();
         SetTimer(h,21,1500,nullptr);
         for(int k=0;k<4;k++)if(!RegisterHotKey(h,k+1,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,k==3?VK_F7:VK_F8+k))
@@ -211,7 +219,12 @@ struct Panel {
         live.reset();previous.reset();selected={};
         CancelWaitableTimer(timer);
         SetWindowText(startButton,L"启动并切回游戏");
-        SetWindowText(status,reason);
+        if(!wcscmp(reason,L"已停止") && sessionStats.count){
+            wchar_t summary[128]{};
+            swprintf(summary,128,L"已停止  ·  通知晚 %u    等槽 %u    ≥1 秒 %u    合并 %u",
+                     sessionStats.lateNotice,sessionStats.lateSlot,sessionStats.pauses,sessionStats.merged);
+            SetWindowText(status,summary);
+        }else SetWindowText(status,reason);
         EnableWindow(list,TRUE);EnableWindow(mode,TRUE);EnableWindow(cap,TRUE);EnableWindow(GetDlgItem(window,2),TRUE);
     }
     void begin(Choice c,Filter outputMode){
@@ -244,7 +257,7 @@ struct Panel {
         auto foreground=GetForegroundWindow();
         if(previous && now>=holdUntil)previous.reset();
         bool minimized=IsIconic(h);
-        if(!foreground && live && !minimized)return;
+        // A transient null foreground must also restore the cursor and start focus debounce.
         if(!focusReady(foreground==h && !minimized,minimized || foreground==window,now)){
             if(live)live->releaseMarker();
             if(resumeAt>now && (live || previous)){
@@ -273,7 +286,9 @@ struct Panel {
             if(live->displayChanged()){deferResize();return;}
         }
         if(!live){
-            live=std::make_unique<Live>();live->start(h,filter,false,false,uncapped);
+            live=std::make_unique<Live>();
+            live->requestedPath=selectedPath();
+            live->start(h,filter,false,false,uncapped);
             if(uncapped)period=std::chrono::milliseconds(live->arrival?32:4);
             last=GetTickCount64();waiting=false;
             SetWindowText(status,L"正在等待第一帧");
@@ -289,7 +304,7 @@ struct Panel {
             previous.reset();
             wchar_t info[200];
             const wchar_t* kind=live->outputW==live->content.Width && live->outputH==live->content.Height?
-                L"同尺寸轻锐化":live->outputW>live->content.Width?(filter==Filter::History?L"时域稳定":live->light?L"纹理重建 1.5×":(filter==Filter::Light || filter==Filter::Fine)?L"人物细节 · 动态轮廓":filter==Filter::Adaptive?L"边缘自适应":filter==Filter::Boost?L"细节增强":filter==Filter::Cubic?L"清晰放大":L"轻量放大"):L"缩小显示";
+                L"同尺寸轻锐化":live->outputW>live->content.Width?(filter==Filter::History?L"时域稳定":live->activePath==2?L"边缘重建 EDGE":live->activePath==1?L"基础重建 BASE":live->activePath==0?L"轻量纹理 FAST":live->light?L"兼容模式 STD":(filter==Filter::Light || filter==Filter::Fine)?L"人物细节 · 动态轮廓":filter==Filter::Adaptive?L"边缘自适应":filter==Filter::Boost?L"细节增强":filter==Filter::Cubic?L"清晰放大":L"轻量放大"):L"缩小显示";
             swprintf(info,200,L"最近捕获  %d × %d    →    %d × %d    ·    %ls",live->content.Width,
                 live->content.Height,live->outputW,live->outputH,kind);
             SetWindowText(details,info);
@@ -344,7 +359,7 @@ inline LRESULT CALLBACK panelProc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         if(LOWORD(wp)==7)DestroyWindow(h);
         if(LOWORD(wp)==1 && HIWORD(wp)==CBN_SELENDOK){
             int i=int(SendMessage(p->list,CB_GETCURSEL,0,0));
-            if(i>=0){
+            if(i>=0 && size_t(i)<p->choices.size()){
                 p->manual=p->choices[i];
                 EnableWindow(p->startButton,TRUE);
                 SetWindowText(p->status,L"已手动选择窗口");
@@ -472,14 +487,20 @@ int run(bool test){
     RECT r{0,0,p.px(752),p.px(452)};
     DWORD style=WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX;
     AdjustWindowRectExForDpi(&r,style,FALSE,0,p.dpi);
-    HWND h=CreateWindow(wc.lpszClassName,L"织光 Live · 0.3.0 RC3",style,CW_USEDEFAULT,CW_USEDEFAULT,
+    HWND h=CreateWindow(wc.lpszClassName,L"织光 Live · 开发版",style,CW_USEDEFAULT,CW_USEDEFAULT,
         r.right-r.left,r.bottom-r.top,nullptr,nullptr,wc.hInstance,&p);
     if(!h)return 1;
     BOOL dark=TRUE;
     DwmSetWindowAttribute(h,20,&dark,sizeof(dark));
     p.fit();
     if(test){
-        bool ok=SendMessage(p.mode,CB_GETCOUNT,0,0)==3 && p.chosen()==Filter::Light && SendMessage(p.cap,CB_GETCOUNT,0,0)==4 && p.selectedRate()==0 && p.startButton && p.status;
+        bool ok=SendMessage(p.mode,CB_GETCOUNT,0,0)==5 && SendMessage(p.mode,CB_GETCURSEL,0,0)==2 && p.selectedPath()==0 && p.chosen()==Filter::Light && SendMessage(p.cap,CB_GETCOUNT,0,0)==4 && p.selectedRate()==0 && p.startButton && p.status;
+        SendMessage(p.cap,CB_SETCURSEL,WPARAM(-1),0);
+        ok=ok && p.selectedRate()==0;
+        for(int i=3;i>=0;--i){
+            SendMessage(p.cap,CB_SETCURSEL,i,0);
+            ok=ok && p.selectedRate()==(i==3?30:i==2?48:i==1?60:0);
+        }
         SendMessage(h,WM_COMMAND,8,0);
         ok=ok && p.monitoring;
         SendMessage(h,WM_HOTKEY,4,0);
@@ -489,6 +510,8 @@ int run(bool test){
         SendMessage(p.list,CB_ADDSTRING,0,LPARAM(L"游戏示例  ·  无边框全屏"));
         SendMessage(p.list,CB_SETCURSEL,0,0);
         ok=ok && SendMessage(p.list,CB_GETCURSEL,0,0)==0;
+        SendMessage(p.mode,CB_SETCURSEL,4,0);ok=ok && p.chosen()==Filter::Light && p.selectedPath()==2;
+        SendMessage(p.mode,CB_SETCURSEL,3,0);ok=ok && p.chosen()==Filter::Light && p.selectedPath()==1;
         SendMessage(p.mode,CB_SETCURSEL,2,0);ok=ok && p.chosen()==Filter::Light;
         SendMessage(p.mode,CB_SETCURSEL,1,0);
         ok=ok && p.chosen()==Filter::History;

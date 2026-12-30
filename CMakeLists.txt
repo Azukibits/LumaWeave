@@ -12,7 +12,7 @@ enable_testing()
 foreach(n 1 8 257)
  add_test(NAME pattern_${n} COMMAND lw_test "${shader}" ${n})
 endforeach()
- 
+
 add_executable(lw_bench benchmarks/run.cpp src/compute.cpp)
 target_compile_features(lw_bench PRIVATE cxx_std_20)
 target_link_libraries(lw_bench PRIVATE d3d12 dxgi dxguid)
@@ -49,10 +49,10 @@ add_executable(LumaLive WIN32 live/main.cpp live/icon.rc)
 set_source_files_properties(live/icon.rc PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/live/loom.ico")
 target_compile_features(LumaLive PRIVATE cxx_std_20)
 target_compile_definitions(LumaLive PRIVATE UNICODE _UNICODE NOMINMAX)
-target_link_libraries(LumaLive PRIVATE d3d11 dxgi runtimeobject gdi32)
+target_link_libraries(LumaLive PRIVATE d3d11 dxgi runtimeobject gdi32 dxguid ole32)
 target_include_directories(LumaLive PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 if(MINGW)
- target_link_options(LumaLive PRIVATE -static -municode)
+ target_link_options(LumaLive PRIVATE -static -municode $<$<CONFIG:Release>:-s>)
 endif()
 foreach(stage vs ps)
  set(out "${CMAKE_CURRENT_BINARY_DIR}/live_${stage}.h")
@@ -91,8 +91,20 @@ add_custom_command(OUTPUT "${texture_header}"
  COMMAND "${FXC}" /nologo /T ps_5_0 /E ps /D LIMIT=1 /Vn byte_light /Fh "${texture_header}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/texture.hlsl"
  DEPENDS shaders/texture.hlsl VERBATIM)
 target_sources(LumaLive PRIVATE "${texture_header}")
-set(tile_header "${CMAKE_CURRENT_BINARY_DIR}/tiles.h")
-add_custom_command(OUTPUT "${tile_header}"
- COMMAND "${FXC}" /nologo /T cs_5_0 /E main /D LIMIT=1 /Vn tile_code /Fh "${tile_header}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/tiles.hlsl"
- DEPENDS shaders/tiles.hlsl VERBATIM)
-target_sources(LumaLive PRIVATE "${tile_header}")
+
+function(reconstruction_cs name symbol)
+ set(header "${CMAKE_CURRENT_BINARY_DIR}/${name}.h")
+ set(shader "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${name}.hlsl")
+ add_custom_command(OUTPUT "${header}"
+  COMMAND "${FXC}" /nologo /T cs_5_0 /E main ${ARGN} /Vn ${symbol} /Fh "${header}" "${shader}"
+  DEPENDS "${shader}" VERBATIM)
+ target_sources(LumaLive PRIVATE "${header}")
+endfunction()
+reconstruction_cs(tiles tile_code /D LIMIT=1)
+reconstruction_cs(reference reference_code /D LIMIT=1)
+reconstruction_cs(edge edge_code)
+reconstruction_cs(packed packed_code)
+
+# These checks do not capture any windows. Desktop-dependent tests run separately.
+add_test(NAME live_stats COMMAND LumaLive --test-stats)
+add_test(NAME live_slot COMMAND LumaLive --test-slot)

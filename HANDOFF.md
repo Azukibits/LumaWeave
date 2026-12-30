@@ -1,8 +1,8 @@
-# 织光 Live 0.3.0 RC3
+# 织光 Live · 开发版
 
-当前版本对应标签 v0.3.0-rc.3，稳定版为 v0.2.1。入口见 live/main.cpp，分块路径见 shaders/tiles.hlsl，像素着色器回退路径见 shaders/texture.hlsl。
+main 包含 FAST、BASE、EDGE 与首帧修复。现有预览下载标签为 v0.3.0-rc.3，稳定版为 v0.2.1。[构建与测试](README.md) · [实验与数据字典](benchmarks/edge/) · [论文](docs/PAPER.md)
 
-运行 python tests/check_rc3.py 和 python tests/check_rc2.py 复核历史测量表。下一步验证游戏中的输入延迟、跨屏、传送与色彩表现。
+入口为 live/main.cpp，控制面板为 live/panel.hpp。更新分块实现时，核对 CMake 的四个着色器目标、模式回退和 HUD。复验静态首帧、失焦、不同尺寸，以及全图与帧差。下一步优先分离显示合成、交换链排队和首次启用开销。
 
 ## 历史记录
 
